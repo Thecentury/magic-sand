@@ -224,9 +224,9 @@ vec2 intersectCappedCylinder(vec3 ro, vec3 rd, float rad, float yMin, float yMax
 vec2 mapWax(vec3 p) {
   // Subtle organic molten ripple so even individual drops feel liquid & alive
   float ripple = (
-    sin(p.x * 11.0 + uTime * 0.45) *
-    cos(p.y * 9.0 - uTime * 0.36) *
-    sin(p.z * 11.0 + uTime * 0.40)
+    sin(p.x * 11.0 + uTime * 0.24) *
+    cos(p.y * 9.0 - uTime * 0.19) *
+    sin(p.z * 11.0 + uTime * 0.21)
   ) * 0.0018 * (0.25 + 0.75 * uWarmth);
 
   // Start with a thin molten base puddle hugging the bottom heating coil
@@ -626,7 +626,7 @@ bool traceGlassVessel(vec3 ro, vec3 rd, float bulbPower, vec3 bgCol, out vec3 gl
     // Tiny subtle convection sparkles suspended inside the illuminated liquid
     float sparkle = 0.0;
     if (yNorm > 0.05 && yNorm < 0.99) {
-      vec3 spGrid = p * 34.0 + vec3(0.0, -uTime * 0.85 * (0.2 + 0.8 * uWarmth), 0.0);
+      vec3 spGrid = p * 34.0 + vec3(0.0, -uTime * 0.42 * (0.2 + 0.8 * uWarmth), 0.0);
       vec3 spCell = floor(spGrid);
       vec3 spFrac = fract(spGrid) - 0.5;
       float spRand = hash12(spCell.xy + spCell.z * 19.3);

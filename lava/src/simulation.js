@@ -369,15 +369,15 @@ export class LavaSimulation {
         coilHeight *
         hotspotFocus *
         Math.max(0.15, individualCadence) *
-        (0.14 + 0.24 * effectiveHeat) *
+        (0.10 + 0.17 * effectiveHeat) *
         (0.25 + 0.75 * thermalDrive);
 
       // Gentle localized top cooling concentrated near the very top under the cap (y > 0.78)
-      // so rising blobs glide all the way up, linger peacefully at the crown for ~10-18s, then sink!
-      const capCool = Math.pow(Math.max(0, (b.y - 0.78) / 0.22), 1.35) * (0.072 + 0.042 * (0.5 + 0.5 * Math.cos(this.time * 0.14 + b.phase)));
+      // so rising blobs glide slowly all the way up, linger peacefully at the crown, then sink!
+      const capCool = Math.pow(Math.max(0, (b.y - 0.78) / 0.22), 1.35) * (0.052 + 0.030 * (0.5 + 0.5 * Math.cos(this.time * 0.10 + b.phase)));
 
       // Very subtle outer glass radiation cooling near the upper walls
-      const wallCool = Math.pow(Math.max(0, rNorm - 0.72) / 0.28, 2.0) * 0.014 * Math.max(0, (b.y - 0.68) / 0.32);
+      const wallCool = Math.pow(Math.max(0, rNorm - 0.72) / 0.28, 2.0) * 0.010 * Math.max(0, (b.y - 0.68) / 0.32);
 
       // Lamp-off / cold-start relaxation (zero during warm operation so NO mid-bottle stall can exist!)
       const offCool = (1.0 - thermalDrive) * 0.14 * (b.temp - 0.05);
@@ -446,7 +446,7 @@ export class LavaSimulation {
         const overlapDist = sumR * 0.94;
         if (dist < overlapDist) {
           const pen = (overlapDist - dist) / overlapDist;
-          const stiffness = 0.72 + 0.55 * (1.0 - 0.5 * (a.temp + b.temp));
+          const stiffness = 0.44 + 0.36 * (1.0 - 0.5 * (a.temp + b.temp));
           const fRep = pen * pen * stiffness;
           const fx = nx * fRep * dt;
           const fy = ny * fRep * dt;
@@ -466,7 +466,7 @@ export class LavaSimulation {
           const u = (dist - sumR * 0.72) / (interactR - sumR * 0.72);
           const bell = Math.sin(u * Math.PI);
           // Favor horizontal coalescence slightly over vertical locking so rising plumes elongate freely
-          const cohStrength = 0.018 * bell * tempSim * (0.35 + 0.65 * thermalDrive);
+          const cohStrength = 0.011 * bell * tempSim * (0.35 + 0.65 * thermalDrive);
           const fx = nx * cohStrength * dt;
           const fy = ny * cohStrength * 0.45 * dt;
           const fz = nz * cohStrength * dt;
@@ -516,50 +516,50 @@ export class LavaSimulation {
       const buoyMag = Math.pow(Math.abs(dT), 1.15);
 
       // When cold, gravity settles wax firmly onto the bottom coil
-      const gravityCold = -0.22 * (1.0 - thermalDrive);
+      const gravityCold = -0.15 * (1.0 - thermalDrive);
       const roleBuoy = b.role === 'pool' ? 0.22 : 1.0;
-      const buoyAccel = buoySign * buoyMag * (0.56 + 0.36 * flowEnergy) * roleBuoy + gravityCold;
+      const buoyAccel = buoySign * buoyMag * (0.30 + 0.20 * flowEnergy) * roleBuoy + gravityCold;
 
       // Pool anchors stay gently seated as the undulating molten bottom bed over the coil
       let poolTether = 0;
       if (b.role === 'pool') {
-        const restY = 0.042 + 0.048 * thermalDrive * b.temp + Math.sin(this.time * 0.42 + b.phase) * 0.014 * thermalDrive;
-        poolTether = (restY - b.y) * 1.45;
+        const restY = 0.042 + 0.048 * thermalDrive * b.temp + Math.sin(this.time * 0.24 + b.phase) * 0.012 * thermalDrive;
+        poolTether = (restY - b.y) * 1.05;
       }
 
       // Rayleigh-Benard toroidal convection current in surrounding clear liquid:
       // Warm central updraft -> outward turn near top -> cool outer wall downdraft -> inward turn near coil
-      const convStrength = 0.042 * flowEnergy;
+      const convStrength = 0.022 * flowEnergy;
       const convY = (0.52 - rNorm * rNorm) * convStrength * Math.sin(Math.min(1, Math.max(0, b.y)) * Math.PI);
       const radialTurn = (b.y - 0.5) * 2.0; // -1 at bottom (inward), +1 at top (outward)
       const invRH = rHoriz > 1e-4 ? 1.0 / rHoriz : 0.0;
       const convRad = radialTurn * convStrength * 0.55 * (1.0 - Math.abs(radialTurn) * 0.25);
 
       // Slow irrational-frequency 3D organic swirl so blobs weave in 3D depth forever
-      const t = this.time;
+      const t = this.time * 0.6;
       const swirlX =
-        Math.sin(t * b.driftFreq * 1.0 + b.y * 4.2 + b.phase) * 0.015 +
-        Math.cos(t * 0.113 + b.z * 5.0) * 0.010;
+        Math.sin(t * b.driftFreq * 1.0 + b.y * 4.2 + b.phase) * 0.008 +
+        Math.cos(t * 0.113 + b.z * 5.0) * 0.005;
       const swirlZ =
-        Math.cos(t * b.driftFreq * 0.87 + b.y * 3.8 + b.phase * 1.3) * 0.015 +
-        Math.sin(t * 0.097 + b.x * 5.0) * 0.010;
+        Math.cos(t * b.driftFreq * 0.87 + b.y * 3.8 + b.phase * 1.3) * 0.008 +
+        Math.sin(t * 0.097 + b.x * 5.0) * 0.005;
       const swirlScale = 0.15 + 0.85 * flowEnergy;
 
       // Apply accelerations (including gentle phone/pointer tilt)
-      b.vx += (convRad * b.x * invRH + swirlX * swirlScale + this.tiltX * 0.14) * dt;
+      b.vx += (convRad * b.x * invRH + swirlX * swirlScale + this.tiltX * 0.09) * dt;
       b.vy += (buoyAccel + convY + poolTether) * dt;
-      b.vz += (convRad * b.z * invRH + swirlZ * swirlScale + this.tiltZ * 0.14) * dt;
+      b.vz += (convRad * b.z * invRH + swirlZ * swirlScale + this.tiltZ * 0.09) * dt;
 
-      // Temperature-dependent viscous fluid drag (cool wax is thicker/sluggish; hot wax flows gracefully)
-      const dragCoeff = 2.6 + 2.4 * (1.0 - b.temp) + 1.8 * (1.0 - thermalDrive);
+      // Temperature-dependent viscous fluid drag (thick, languid real lava lamp viscosity)
+      const dragCoeff = 3.2 + 2.8 * (1.0 - b.temp) + 2.0 * (1.0 - thermalDrive);
       const damping = Math.exp(-dragCoeff * dt);
       b.vx *= damping;
       b.vy *= damping;
       b.vz *= damping;
 
-      // Clamp maximum speed so motion always feels luxuriously viscous and unhurried
+      // Clamp maximum speed so motion always feels luxuriously slow and hypnotic
       const speed = Math.hypot(b.vx, b.vy, b.vz);
-      const maxSpeed = 0.095 + 0.065 * effectiveHeat;
+      const maxSpeed = 0.044 + 0.036 * effectiveHeat;
       if (speed > maxSpeed) {
         const sc = maxSpeed / speed;
         b.vx *= sc;
@@ -605,9 +605,9 @@ export class LavaSimulation {
       const boundaryFlatten =
         Math.exp(-Math.max(0, b.y - minY) / 0.045) * 0.22 +
         Math.exp(-Math.max(0, maxY - b.y) / 0.045) * 0.16;
-      const speedStretch = Math.min(0.46, Math.abs(b.vy) * 6.8) * (0.35 + 0.65 * b.temp);
+      const speedStretch = Math.min(0.46, Math.abs(b.vy) * 12.5) * (0.35 + 0.65 * b.temp);
       const targetStretch = Math.max(0.72, Math.min(1.52, 1.0 + speedStretch - boundaryFlatten));
-      b.stretch += (targetStretch - b.stretch) * Math.min(1, dt * 3.2);
+      b.stretch += (targetStretch - b.stretch) * Math.min(1, dt * 2.0);
     }
 
     // 5. Drift tiny micro-bubbles lazily with convection
