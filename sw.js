@@ -1,5 +1,7 @@
-// Offline-first Service Worker for local installation of Sandscape Mobile SPA
-const CACHE_NAME = 'sandscape-mobile-v4';
+// Network-first with offline cache fallback Service Worker for Sandscape Mobile SPA.
+// Online: fetches fresh updates immediately and refreshes local cache.
+// Offline: serves full app + shared physics solvers locally from cache.
+const CACHE_NAME = 'sandscape-mobile-v5';
 
 const PRECACHE_ASSETS = [
   './mobile/',
@@ -42,18 +44,14 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
 
   event.respondWith(
-    caches.match(event.request).then((cached) => {
-      const networkFetch = fetch(event.request)
-        .then((response) => {
-          if (response && response.status === 200) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-          }
-          return response;
-        })
-        .catch(() => cached);
-
-      return cached || networkFetch;
-    })
+    fetch(event.request)
+      .then((response) => {
+        if (response && response.status === 200) {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+        }
+        return response;
+      })
+      .catch(() => caches.match(event.request))
   );
 });

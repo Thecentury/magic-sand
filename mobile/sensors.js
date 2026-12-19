@@ -1,7 +1,8 @@
 // Real Phone Motion & Orientation Sensor Controller
 // Reads hardware DeviceMotion (accelerometer + gyroscope) and DeviceOrientation APIs
-// with automatic iOS/Android sign calibration, screen-orientation compensation,
-// shake/jolt extraction, rotational Euler spin, and zero-UI tap-to-enable on iOS.
+// with proper iOS Safari click/touchend user-gesture permission handling,
+// automatic iOS/Android sign calibration, screen-orientation compensation,
+// shake/jolt extraction, and rotational Euler spin.
 
 const G_STANDARD = 9.80665;
 const DEG2RAD = Math.PI / 180;
@@ -12,7 +13,6 @@ export class PhoneSensorController {
     this.onTapImpulse = onTapImpulse || (() => {});
 
     // Normalized gravity direction in current screen coordinates (+X right, +Y down)
-    // Default upright at rest: (0, +1)
     this.gxNorm = 0;
     this.gyNorm = 1;
     this.gzNorm = 0;
@@ -30,20 +30,27 @@ export class PhoneSensorController {
     // Smooth world-light angle (tracks gravity direction so glass sheen & bubble glints shift with tilt)
     this.lightAngle = 0;
 
-    // Sensor availability & calibration state
+    // Sensor availability & iOS gesture detection
     this.hasHardwareMotion = false;
     this.hasHardwareOrientation = false;
-    this.needsPermissionGesture = (
-      typeof window !== 'undefined' &&
-      typeof DeviceMotionEvent !== 'undefined' &&
-      typeof DeviceMotionEvent.requestPermission === 'function'
-    );
-    this.permissionGranted = !this.needsPermissionGesture;
+    this._listenersAttached = false;
+    this._requestInFlight = false;
 
-    // Initial sign heuristic: iOS WebKit historically negates accelerationIncludingGravity vs W3C/Android.
-    // Automatically cross-checked and locked against deviceorientation when available!
     const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
-    const isIOS = /iPad|iPhone|iPod/.test(ua) || this.needsPermissionGesture;
+    const hasTouch = typeof navigator !== 'undefined' && (navigator.maxTouchPoints > 0 || 'ontouchstart' in window);
+    const hasRequestPerm = (
+      typeof window !== 'undefined' &&
+      ((typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') ||
+       (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function'))
+    );
+
+    this.isTouchIOS = hasRequestPerm && (hasTouch || /iPhone|iPad|iPod/.test(ua));
+    this.needsPermissionGesture = hasRequestPerm;
+    this.permissionGranted = !hasRequestPerm;
+
+    // Initial sign heuristic: iOS WebKit negates accelerationIncludingGravity vs W3C/Android.
+    // Automatically cross-checked against deviceorientation when away from gimbal lock.
+    const isIOS = /iPad|iPhone|iPod/.test(ua) || this.isTouchIOS;
     this.accelSign = isIOS ? -1 : 1;
     this._signVotes = 0;
     this._signLocked = false;
@@ -51,7 +58,7 @@ export class PhoneSensorController {
     // Latest orientation-derived gravity estimate (for cross-checking sign + orientation-only fallback)
     this._orientGx = 0;
     this._orientGy = 1;
-    this._orientValid = false;
+    this._orientSafe = false;
 
     // Low-pass filtered raw accelerationIncludingGravity (in screen coords, m/s^2)
     this._lpAx = 0;
@@ -59,15 +66,13 @@ export class PhoneSensorController {
     this._lpAz = 0;
     this._lpInit = false;
 
-    // Cooldown for Z-axis physical knock/tap detection
     this._lastKnockTs = 0;
 
     this._onMotion = this._handleDeviceMotion.bind(this);
     this._onOrientation = this._handleDeviceOrientation.bind(this);
 
-    if (this.permissionGranted) {
-      this._attachListeners();
-    }
+    // Attach listeners immediately: on Android (and iOS sessions already granted) events flow at once!
+    this._attachListeners();
   }
 
   _getScreenAngle() {
@@ -90,58 +95,79 @@ export class PhoneSensorController {
   }
 
   _attachListeners() {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || this._listenersAttached) return;
+    this._listenersAttached = true;
     window.addEventListener('devicemotion', this._onMotion, { passive: true });
     window.addEventListener('deviceorientation', this._onOrientation, { passive: true });
   }
 
-  async requestPermissionIfNeeded() {
-    if (this.permissionGranted) return true;
+  _markGranted() {
+    const wasGranted = this.permissionGranted;
+    this.permissionGranted = true;
+    this.needsPermissionGesture = false;
+    this._attachListeners();
+    if (!wasGranted) {
+      this.onPermissionStateChange('granted');
+    }
+  }
+
+  // MUST be called synchronously at the top of a `click` or `touchend` user gesture on iOS Safari!
+  requestPermissionFromGesture() {
+    if (this.permissionGranted || this._requestInFlight) return;
+
+    const promises = [];
+    this._requestInFlight = true;
+
     try {
-      let granted = false;
       if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
-        const res = await DeviceMotionEvent.requestPermission();
-        granted = (res === 'granted');
+        promises.push(DeviceMotionEvent.requestPermission());
       }
       if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
-        try {
-          await DeviceOrientationEvent.requestPermission();
-        } catch {
-          // Optional orientation cross-check
-        }
+        promises.push(DeviceOrientationEvent.requestPermission());
       }
-      if (granted) {
-        this.permissionGranted = true;
-        this.needsPermissionGesture = false;
-        this._attachListeners();
-        this.onPermissionStateChange('granted');
-        return true;
-      }
-      this.onPermissionStateChange('denied');
-      return false;
     } catch {
-      this.onPermissionStateChange('denied');
-      return false;
+      this._requestInFlight = false;
+      return;
     }
+
+    if (promises.length === 0) {
+      this._requestInFlight = false;
+      this._markGranted();
+      return;
+    }
+
+    Promise.allSettled(promises).then((results) => {
+      this._requestInFlight = false;
+      const anyGranted = results.some((r) => r.status === 'fulfilled' && r.value === 'granted');
+      if (anyGranted) {
+        // Re-bind cleanly so iOS starts dispatching events immediately after permission grant
+        window.removeEventListener('devicemotion', this._onMotion);
+        window.removeEventListener('deviceorientation', this._onOrientation);
+        this._listenersAttached = false;
+        this._markGranted();
+      }
+    });
   }
 
   _handleDeviceOrientation(e) {
     if (e.beta == null || e.gamma == null) return;
     this.hasHardwareOrientation = true;
+    if (!this.permissionGranted) this._markGranted();
 
-    const beta = e.beta * DEG2RAD;
-    const gamma = e.gamma * DEG2RAD;
+    const betaDeg = e.beta;
+    const gammaDeg = e.gamma;
+    const beta = betaDeg * DEG2RAD;
+    const gamma = gammaDeg * DEG2RAD;
 
-    // Standard W3C/iOS orientation-to-gravity projection in portrait screen coordinates (+X right, +Y down):
-    // Upright (beta=90, gamma=0) -> (0, +1); Upside down (beta=-90, gamma=0) -> (0, -1);
-    // Tilted right edge down (beta=0, gamma=90) -> (+1, 0)
+    // Standard orientation-to-gravity projection in portrait screen coordinates (+X right, +Y down)
     const gx0 = Math.sin(gamma) * Math.cos(beta);
     const gy0 = Math.sin(beta);
     const screenG = this._toScreenCoords(gx0, gy0);
 
     this._orientGx = screenG.x;
     this._orientGy = screenG.y;
-    this._orientValid = true;
+    // Only trust Euler orientation for sign-voting when safely away from beta=±90° gimbal lock
+    this._orientSafe = Math.abs(betaDeg) < 72 || Math.abs(gammaDeg) < 30;
 
     // Fallback for devices that emit deviceorientation without devicemotion
     if (!this.hasHardwareMotion) {
@@ -155,6 +181,8 @@ export class PhoneSensorController {
     if (!ag || (ag.x == null && ag.y == null)) return;
 
     this.hasHardwareMotion = true;
+    if (!this.permissionGranted) this._markGranted();
+
     const now = performance.now();
     const dt = this._lastMotionTs > 0
       ? Math.min(0.1, Math.max(0.004, (now - this._lastMotionTs) / 1000))
@@ -165,20 +193,20 @@ export class PhoneSensorController {
     const rawY = ag.y || 0;
     const rawZ = ag.z || 0;
 
-    // Auto-calibrate iOS vs Android sign against deviceorientation once gravity is clearly in-plane
-    if (!this._signLocked && this._orientValid) {
+    // Auto-calibrate iOS vs Android sign against gimbal-safe deviceorientation
+    if (!this._signLocked && this._orientSafe) {
       const w3cScreen = this._toScreenCoords(-rawX, rawY);
       const oMag = Math.hypot(this._orientGx, this._orientGy);
       const aMag = Math.hypot(w3cScreen.x, w3cScreen.y);
       if (oMag > 0.35 && aMag > 2.8) {
         const dot = (w3cScreen.x * this._orientGx + w3cScreen.y * this._orientGy) / (oMag * aMag);
-        if (dot > 0.55) this._signVotes++;
-        else if (dot < -0.55) this._signVotes--;
+        if (dot > 0.6) this._signVotes++;
+        else if (dot < -0.6) this._signVotes--;
 
-        if (Math.abs(this._signVotes) >= 6) {
+        if (Math.abs(this._signVotes) >= 8) {
           this.accelSign = this._signVotes > 0 ? 1 : -1;
           this._signLocked = true;
-          this._lpInit = false; // reset filter cleanly with locked sign
+          this._lpInit = false;
         }
       }
     }
@@ -194,14 +222,13 @@ export class PhoneSensorController {
       this._lpAz = rawZ;
       this._lpInit = true;
     } else {
-      // Responsive ~90ms gravity tracking so quick flips react immediately while shaking stays separate
       const lpBlend = 1 - Math.exp(-dt * 12.5);
       this._lpAx += (totalScreen.x - this._lpAx) * lpBlend;
       this._lpAy += (totalScreen.y - this._lpAy) * lpBlend;
       this._lpAz += (rawZ - this._lpAz) * lpBlend;
     }
 
-    // Normalized gravity vector in screen space (naturally drops near 0 when phone lies flat!)
+    // Normalized gravity vector in screen space (naturally approaches 0 when phone lies flat!)
     let gx = this._lpAx / G_STANDARD;
     let gy = this._lpAy / G_STANDARD;
     const gz = this._lpAz / G_STANDARD;
@@ -214,7 +241,7 @@ export class PhoneSensorController {
     this.gyNorm = gy;
     this.gzNorm = gz;
 
-    // Extract pure linear shake acceleration (inertial force felt by liquid, sand, and air!)
+    // Extract pure linear shake acceleration
     const lin = e.acceleration;
     let sx, sy, sz;
     if (lin && lin.x != null && lin.y != null) {
@@ -228,13 +255,11 @@ export class PhoneSensorController {
       sz = rawZ - this._lpAz;
     }
 
-    // Deadzone tiny MEMS sensor noise (< 0.28 m/s^2) so resting sand stays dead calm
     const sMag = Math.hypot(sx, sy);
     if (sMag < 0.28) {
       this.shakeX *= 0.65;
       this.shakeY *= 0.65;
     } else {
-      // Clamp extreme shocks (up to ~32 m/s^2 ~= 3.3g) for thrilling yet rock-stable shaking
       const clampMag = Math.min(32, sMag - 0.22);
       const scale = clampMag / sMag;
       this.shakeX = sx * scale;
@@ -258,7 +283,6 @@ export class PhoneSensorController {
     }
   }
 
-  // Programmatic sensor injection (useful for automated verification & desktop fallback tilting)
   setSyntheticState({ gxNorm, gyNorm, shakeX = 0, shakeY = 0, omega = 0, alpha = 0 }) {
     if (gxNorm != null) this.gxNorm = gxNorm;
     if (gyNorm != null) this.gyNorm = gyNorm;
@@ -268,16 +292,13 @@ export class PhoneSensorController {
     this.alpha = alpha;
   }
 
-  // Call once per animation frame to decay transient shake/spin and update lighting angle
   stepFrame(dt) {
-    // Decay transient shake & angular acceleration gently between sensor ticks
     const decay = Math.exp(-dt * 11);
     this.shakeX *= decay;
     this.shakeY *= decay;
     this.alpha *= decay;
     this.omega *= Math.exp(-dt * 6);
 
-    // Smoothly track world-up angle from in-plane gravity for realistic glass & bubble reflections
     const gMag = Math.hypot(this.gxNorm, this.gyNorm);
     if (gMag > 0.14) {
       const targetAngle = Math.atan2(this.gxNorm, this.gyNorm);

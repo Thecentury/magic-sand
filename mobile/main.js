@@ -1,5 +1,5 @@
 // Zero-UI Full-Screen Mobile SPA Entry Point
-// - Occupies 100% of the viewport as a sealed wooden/glass sand frame
+// - Occupies 100% of the physical phone screen (including safe areas on notched/Dynamic Island iPhones)
 // - Driven directly by real phone orientation, tilt, shaking, and spin sensors
 // - Registers offline Service Worker for local home-screen installation
 
@@ -8,24 +8,51 @@ import { MobileSandSimulation } from './simulation.js';
 import { MobileSandRenderer } from './renderer.js';
 
 const canvas = document.getElementById('mobile-canvas');
+const promptEl = document.getElementById('ios-motion-prompt');
 
-// Compute initial inner glass aspect ratio from the full viewport
 function getInnerAspect() {
-  const vw = Math.max(240, window.innerWidth);
-  const vh = Math.max(240, window.innerHeight);
+  const rect = canvas.getBoundingClientRect();
+  const vw = Math.max(240, rect.width || window.innerWidth);
+  const vh = Math.max(240, rect.height || window.innerHeight);
+  const probe = document.getElementById('safe-area-probe');
+  let safeT = 0, safeR = 0, safeB = 0, safeL = 0;
+  if (probe) {
+    const cs = getComputedStyle(probe);
+    safeT = parseFloat(cs.paddingTop) || 0;
+    safeR = parseFloat(cs.paddingRight) || 0;
+    safeB = parseFloat(cs.paddingBottom) || 0;
+    safeL = parseFloat(cs.paddingLeft) || 0;
+  }
   const minDim = Math.min(vw, vh);
-  const pad = Math.max(10, Math.min(18, Math.round(minDim * 0.032))) + Math.max(3, Math.round(minDim * 0.008));
-  return Math.max(0.38, Math.min(2.4, (vw - pad * 2) / Math.max(120, vh - pad * 2)));
+  const base = Math.max(10, Math.min(16, Math.round(minDim * 0.032)));
+  const g = Math.max(3, Math.round(minDim * 0.008));
+  const innerW = Math.max(120, vw - Math.max(base, safeL) - Math.max(base, safeR) - g * 2);
+  const innerH = Math.max(120, vh - Math.max(base, safeT) - Math.max(base, safeB * 0.72) - g * 2);
+  return Math.max(0.38, Math.min(2.4, innerW / innerH));
 }
 
 const sim = new MobileSandSimulation(getInnerAspect(), 0);
 const renderer = new MobileSandRenderer(canvas, sim);
 
+function hideMotionPrompt() {
+  if (!promptEl || promptEl.hidden) return;
+  promptEl.classList.add('is-hidden');
+  setTimeout(() => { promptEl.hidden = true; }, 380);
+}
+
 const sensors = new PhoneSensorController({
+  onPermissionStateChange: (state) => {
+    if (state === 'granted') hideMotionPrompt();
+  },
   onTapImpulse: (strength) => {
     sim.triggerTap(strength);
   },
 });
+
+// Show minimal text ONLY on real touch iOS devices where Apple requires a tap before allowing sensors
+if (sensors.isTouchIOS && !sensors.permissionGranted && promptEl) {
+  promptEl.hidden = false;
+}
 
 // Keep screen softly awake while watching sand settle
 let wakeLock = null;
@@ -34,17 +61,17 @@ async function requestWakeLock() {
   try {
     wakeLock = await navigator.wakeLock.request('screen');
   } catch {
-    // Ignore if unsupported or battery-saver blocks wake lock
+    // Ignore if unsupported or blocked
   }
 }
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
     requestWakeLock();
+    scheduleResize();
   }
 });
 
-// Quietly attempt portrait orientation lock when running as installed standalone/fullscreen PWA
 async function tryLockOrientation() {
   try {
     if (screen.orientation && typeof screen.orientation.lock === 'function') {
@@ -55,29 +82,32 @@ async function tryLockOrientation() {
   }
 }
 
-// Tactile interaction directly on the glass:
-// - On iOS before permission: first tap unlocks hardware accelerometer & gyroscope
-// - On any phone: tapping the glass gently taps the frame (subtle real jolt)
-// - On desktop (when no hardware motion sensors fire): invisible drag fallback tilts virtual gravity
+// CRITICAL for iOS Safari & iOS Home Screen PWA:
+// DeviceMotionEvent.requestPermission() MUST be called synchronously inside `click` or `touchend`
+// BEFORE any async work — WebKit rejects it inside `pointerdown`!
+function handleSensorActivationGesture() {
+  if (sensors.needsPermissionGesture && !sensors.permissionGranted) {
+    sensors.requestPermissionFromGesture();
+  }
+  requestWakeLock();
+  tryLockOrientation();
+}
+
+canvas.addEventListener('touchend', handleSensorActivationGesture, { passive: true });
+canvas.addEventListener('click', handleSensorActivationGesture, { passive: true });
+
+// Tactile tap-on-glass impulse + silent desktop drag fallback (ONLY when no real sensors exist)
 let pointerDownPos = null;
 let pointerDownTime = 0;
 let virtualAngle = 0;
 
-window.addEventListener('pointerdown', async (e) => {
+canvas.addEventListener('pointerdown', (e) => {
   pointerDownPos = { x: e.clientX, y: e.clientY };
   pointerDownTime = performance.now();
-
-  requestWakeLock();
-  tryLockOrientation();
-
-  if (sensors.needsPermissionGesture && !sensors.permissionGranted) {
-    await sensors.requestPermissionIfNeeded();
-  }
 }, { passive: true });
 
-window.addEventListener('pointermove', (e) => {
-  // Silent fallback ONLY when no hardware accelerometer/orientation sensor is active
-  if (!pointerDownPos || sensors.hasHardwareMotion || sensors.hasHardwareOrientation) return;
+canvas.addEventListener('pointermove', (e) => {
+  if (!pointerDownPos || sensors.hasHardwareMotion || sensors.hasHardwareOrientation || sensors.isTouchIOS) return;
   const dx = e.clientX - pointerDownPos.x;
   const dy = e.clientY - pointerDownPos.y;
   if (Math.hypot(dx, dy) > 8) {
@@ -92,33 +122,43 @@ window.addEventListener('pointermove', (e) => {
   }
 }, { passive: true });
 
-window.addEventListener('pointerup', (e) => {
+canvas.addEventListener('pointerup', (e) => {
   if (pointerDownPos) {
     const moved = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
     const elapsed = performance.now() - pointerDownTime;
-    // Quick finger tap on glass -> gentle physical tap impulse
-    if (moved < 14 && elapsed < 260) {
+    if (moved < 14 && elapsed < 260 && sensors.permissionGranted) {
       sim.triggerTap(0.75);
     }
   }
   pointerDownPos = null;
 }, { passive: true });
 
-window.addEventListener('pointercancel', () => {
+canvas.addEventListener('pointercancel', () => {
   pointerDownPos = null;
 }, { passive: true });
 
-// Resize canvas cleanly on viewport size changes (e.g. mobile browser address bar collapse)
+// Keep full-screen geometry exact across iOS standalone PWA viewport settling & resizes
 let resizeRaf = 0;
-window.addEventListener('resize', () => {
+function scheduleResize() {
   if (resizeRaf) cancelAnimationFrame(resizeRaf);
   resizeRaf = requestAnimationFrame(() => {
     renderer.resize();
   });
-});
+}
 
-// Register offline-first Service Worker for local PWA installation
-// Relative scope '../' works both at root (localhost) and under a GitHub Pages subpath (/repo/)
+window.addEventListener('resize', scheduleResize);
+window.addEventListener('orientationchange', () => {
+  scheduleResize();
+  setTimeout(scheduleResize, 180);
+});
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', scheduleResize);
+}
+// iOS standalone PWA sometimes finalizes viewport-fit=cover dimensions a tick after launch
+setTimeout(scheduleResize, 150);
+setTimeout(scheduleResize, 450);
+
+// Register offline-first Service Worker (subpath-safe relative scope '../')
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('../sw.js', { scope: '../' }).catch(() => {
@@ -127,7 +167,6 @@ if ('serviceWorker' in navigator) {
   });
 }
 
-// Expose lightweight diagnostic/test handle (no visible UI)
 window.__sandMobile = { sim, sensors, renderer };
 
 // Main 60 FPS animation loop

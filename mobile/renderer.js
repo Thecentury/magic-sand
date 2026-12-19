@@ -45,11 +45,26 @@ export class MobileSandRenderer {
     this.viewW = 390;
     this.viewH = 844;
     this.dpr = 1;
-    this.borderPx = 12;
+    this.borderTop = 12;
+    this.borderRight = 12;
+    this.borderBottom = 12;
+    this.borderLeft = 12;
     this.gasketPx = 3;
 
     this._buildWaterBackground();
     this.resize();
+  }
+
+  _readSafeInsets() {
+    const probe = document.getElementById('safe-area-probe');
+    if (!probe) return { top: 0, right: 0, bottom: 0, left: 0 };
+    const cs = getComputedStyle(probe);
+    return {
+      top: parseFloat(cs.paddingTop) || 0,
+      right: parseFloat(cs.paddingRight) || 0,
+      bottom: parseFloat(cs.paddingBottom) || 0,
+      left: parseFloat(cs.paddingLeft) || 0,
+    };
   }
 
   _buildWaterBackground() {
@@ -78,15 +93,27 @@ export class MobileSandRenderer {
 
   resize() {
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.viewW = Math.max(240, window.innerWidth);
-    this.viewH = Math.max(240, window.innerHeight);
+
+    // Measure the true fixed inset:0 canvas box (avoids iOS standalone PWA 100dvh/innerHeight shortfall!)
+    const rect = this.canvas.getBoundingClientRect();
+    const w = rect.width > 100 ? rect.width : window.innerWidth;
+    const h = rect.height > 100 ? rect.height : window.innerHeight;
+    this.viewW = Math.max(240, Math.round(w));
+    this.viewH = Math.max(240, Math.round(h));
 
     this.canvas.width = Math.round(this.viewW * this.dpr);
     this.canvas.height = Math.round(this.viewH * this.dpr);
 
-    // Sleek full-bleed edge frame hugging the phone perimeter
+    // Sleek full-bleed walnut edge frame hugging the phone perimeter, cleanly framing
+    // iPhone Dynamic Island / notch (safe-area-inset-top) and home indicator (safe-area-inset-bottom)
     const minDim = Math.min(this.viewW, this.viewH);
-    this.borderPx = Math.max(10, Math.min(18, Math.round(minDim * 0.032)));
+    const baseBorder = Math.max(10, Math.min(16, Math.round(minDim * 0.032)));
+    const safe = this._readSafeInsets();
+
+    this.borderTop = Math.max(baseBorder, Math.ceil(safe.top));
+    this.borderRight = Math.max(baseBorder, Math.ceil(safe.right));
+    this.borderBottom = Math.max(baseBorder, Math.round(safe.bottom * 0.72));
+    this.borderLeft = Math.max(baseBorder, Math.ceil(safe.left));
     this.gasketPx = Math.max(3, Math.round(minDim * 0.008));
 
     this._buildEdgeFrameSprite();
@@ -96,7 +123,10 @@ export class MobileSandRenderer {
     const dpr = this.dpr;
     const ow = this.viewW;
     const oh = this.viewH;
-    const b = this.borderPx;
+    const bT = this.borderTop;
+    const bR = this.borderRight;
+    const bB = this.borderBottom;
+    const bL = this.borderLeft;
     const g = this.gasketPx;
 
     this.frameCanvas.width = Math.round(ow * dpr);
@@ -147,39 +177,42 @@ export class MobileSandRenderer {
     };
 
     // 4 mitered walnut edge rails around full screen
-    drawRail([[0, 0], [ow, 0], [ow - b, b], [b, b]], true);
-    drawRail([[b, oh - b], [ow - b, oh - b], [ow, oh], [0, oh]], true);
-    drawRail([[0, 0], [b, b], [b, oh - b], [0, oh]], false);
-    drawRail([[ow - b, b], [ow, 0], [ow, oh], [ow - b, oh - b]], false);
+    drawRail([[0, 0], [ow, 0], [ow - bR, bT], [bL, bT]], true);
+    drawRail([[bL, oh - bB], [ow - bR, oh - bB], [ow, oh], [0, oh]], true);
+    drawRail([[0, 0], [bL, bT], [bL, oh - bB], [0, oh]], false);
+    drawRail([[ow - bR, bT], [ow, 0], [ow, oh], [ow - bR, oh - bB]], false);
 
     // Subtle miter seams
     fctx.strokeStyle = rgb(WALNUT.bevelDark, 0.35);
     fctx.lineWidth = 1;
     fctx.beginPath();
-    fctx.moveTo(0, 0); fctx.lineTo(b, b);
-    fctx.moveTo(ow, 0); fctx.lineTo(ow - b, b);
-    fctx.moveTo(0, oh); fctx.lineTo(b, oh - b);
-    fctx.moveTo(ow, oh); fctx.lineTo(ow - b, oh - b);
+    fctx.moveTo(0, 0); fctx.lineTo(bL, bT);
+    fctx.moveTo(ow, 0); fctx.lineTo(ow - bR, bT);
+    fctx.moveTo(0, oh); fctx.lineTo(bL, oh - bB);
+    fctx.moveTo(ow, oh); fctx.lineTo(ow - bR, oh - bB);
     fctx.stroke();
+
+    const innerW = ow - bL - bR;
+    const innerH = oh - bT - bB;
 
     // Cut out glass opening
     fctx.save();
     fctx.globalCompositeOperation = 'destination-out';
-    fctx.fillRect(b, b, ow - b * 2, oh - b * 2);
+    fctx.fillRect(bL, bT, innerW, innerH);
     fctx.restore();
 
     // Recessed inner lip + dark silicone seal gasket
     fctx.strokeStyle = rgb(WALNUT.bevelDark, 0.65);
     fctx.lineWidth = 2;
-    fctx.strokeRect(b - 0.5, b - 0.5, ow - b * 2 + 1, oh - b * 2 + 1);
+    fctx.strokeRect(bL - 0.5, bT - 0.5, innerW + 1, innerH + 1);
 
     fctx.strokeStyle = '#24272b';
     fctx.lineWidth = g;
-    fctx.strokeRect(b + g * 0.5, b + g * 0.5, ow - (b + g * 0.5) * 2, oh - (b + g * 0.5) * 2);
+    fctx.strokeRect(bL + g * 0.5, bT + g * 0.5, innerW - g, innerH - g);
 
     fctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
     fctx.lineWidth = 1;
-    fctx.strokeRect(b + g + 0.5, b + g + 0.5, ow - (b + g + 0.5) * 2, oh - (b + g + 0.5) * 2);
+    fctx.strokeRect(bL + g + 0.5, bT + g + 0.5, innerW - g * 2 - 1, innerH - g * 2 - 1);
   }
 
   _renderChamberPixels(lightAngle) {
@@ -415,24 +448,27 @@ export class MobileSandRenderer {
     const dpr = this.dpr;
     const ow = this.viewW;
     const oh = this.viewH;
-    const pad = this.borderPx + this.gasketPx;
-    const cw = ow - pad * 2;
-    const ch = oh - pad * 2;
+    const padL = this.borderLeft + this.gasketPx;
+    const padT = this.borderTop + this.gasketPx;
+    const padR = this.borderRight + this.gasketPx;
+    const padB = this.borderBottom + this.gasketPx;
+    const cw = ow - padL - padR;
+    const ch = oh - padT - padB;
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     // 1. Draw chamber pixels edge-to-edge inside gasket
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(this.chamberCanvas, pad, pad, cw, ch);
+    ctx.drawImage(this.chamberCanvas, padL, padT, cw, ch);
 
     // 2. Tilt-responsive front glass sheen & ambient room skylight
     ctx.save();
     ctx.beginPath();
-    ctx.rect(pad, pad, cw, ch);
+    ctx.rect(padL, padT, cw, ch);
     ctx.clip();
 
-    ctx.translate(ow * 0.5, oh * 0.5);
+    ctx.translate(padL + cw * 0.5, padT + ch * 0.5);
     ctx.rotate(-lightAngle);
     const diag = Math.hypot(cw, ch) * 0.58;
 
@@ -456,29 +492,29 @@ export class MobileSandRenderer {
 
     // 3. Recessed inner glass gasket depth shadows along all 4 sides
     const inset = 12;
-    const topSh = ctx.createLinearGradient(0, pad, 0, pad + inset);
+    const topSh = ctx.createLinearGradient(0, padT, 0, padT + inset);
     topSh.addColorStop(0, 'rgba(20, 26, 32, 0.24)');
     topSh.addColorStop(1, 'rgba(20, 26, 32, 0)');
     ctx.fillStyle = topSh;
-    ctx.fillRect(pad, pad, cw, inset);
+    ctx.fillRect(padL, padT, cw, inset);
 
-    const botSh = ctx.createLinearGradient(0, pad + ch, 0, pad + ch - inset);
+    const botSh = ctx.createLinearGradient(0, padT + ch, 0, padT + ch - inset);
     botSh.addColorStop(0, 'rgba(20, 26, 32, 0.18)');
     botSh.addColorStop(1, 'rgba(20, 26, 32, 0)');
     ctx.fillStyle = botSh;
-    ctx.fillRect(pad, pad + ch - inset, cw, inset);
+    ctx.fillRect(padL, padT + ch - inset, cw, inset);
 
-    const leftSh = ctx.createLinearGradient(pad, 0, pad + inset, 0);
+    const leftSh = ctx.createLinearGradient(padL, 0, padL + inset, 0);
     leftSh.addColorStop(0, 'rgba(20, 26, 32, 0.20)');
     leftSh.addColorStop(1, 'rgba(20, 26, 32, 0)');
     ctx.fillStyle = leftSh;
-    ctx.fillRect(pad, pad, inset, ch);
+    ctx.fillRect(padL, padT, inset, ch);
 
-    const rightSh = ctx.createLinearGradient(pad + cw, 0, pad + cw - inset, 0);
+    const rightSh = ctx.createLinearGradient(padL + cw, 0, padL + cw - inset, 0);
     rightSh.addColorStop(0, 'rgba(20, 26, 32, 0.16)');
     rightSh.addColorStop(1, 'rgba(20, 26, 32, 0)');
     ctx.fillStyle = rightSh;
-    ctx.fillRect(pad + cw - inset, pad, inset, ch);
+    ctx.fillRect(padL + cw - inset, padT, inset, ch);
 
     // 4. Full-bleed mitered wooden edge frame & silicone gasket
     ctx.drawImage(this.frameCanvas, 0, 0, ow, oh);
