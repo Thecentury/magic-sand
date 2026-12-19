@@ -118,9 +118,10 @@ window.addEventListener('resize', () => {
 });
 
 // Register offline-first Service Worker for local PWA installation
+// Relative scope '../' works both at root (localhost) and under a GitHub Pages subpath (/repo/)
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('../sw.js', { scope: '/' }).catch(() => {
+    navigator.serviceWorker.register('../sw.js', { scope: '../' }).catch(() => {
       // Ignore if served from unsupported context
     });
   });

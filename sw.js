@@ -1,5 +1,5 @@
 // Offline-first Service Worker for local installation of Sandscape Mobile SPA
-const CACHE_NAME = 'sandscape-mobile-v3';
+const CACHE_NAME = 'sandscape-mobile-v4';
 
 const PRECACHE_ASSETS = [
   './mobile/',
