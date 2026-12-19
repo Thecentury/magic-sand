@@ -8,20 +8,20 @@ export const PALETTES = [
     name: 'Classic Magma',
     swatch: 'linear-gradient(135deg, #ffb347 0%, #ff4518 52%, #6d124a 100%)',
     themeColor: '#120810',
-    // Wax colors from cool/thick -> warm/mid -> hot/subsurface core
-    waxCool: [0.58, 0.05, 0.09],
-    waxMid: [0.96, 0.24, 0.05],
-    waxHot: [1.0, 0.78, 0.26],
-    // Translucent liquid colors (bottom near bulb -> top near cap)
-    liquidBottom: [0.46, 0.07, 0.28],
-    liquidTop: [0.13, 0.03, 0.20],
+    // Wax colors from cool/thick -> warm/mid -> hot/subsurface core (high contrast molten red)
+    waxCool: [0.42, 0.022, 0.042],
+    waxMid: [0.98, 0.16, 0.025],
+    waxHot: [1.0, 0.72, 0.16],
+    // Crystal-clear deep tinted liquid (bottom near bulb -> top near cap)
+    liquidBottom: [0.24, 0.022, 0.10],
+    liquidTop: [0.045, 0.010, 0.075],
     // Bulb & external cast light tint
-    bulbColor: [1.0, 0.56, 0.22],
-    castColor: [0.95, 0.26, 0.16],
-    castSecondary: [0.52, 0.11, 0.34],
+    bulbColor: [1.0, 0.48, 0.14],
+    castColor: [0.96, 0.20, 0.10],
+    castSecondary: [0.44, 0.06, 0.24],
     // Spun metal finish: Satin Brushed Aluminum
-    metalBase: [0.68, 0.70, 0.74],
-    metalSpec: [0.96, 0.97, 1.0],
+    metalBase: [0.64, 0.66, 0.70],
+    metalSpec: [0.95, 0.96, 1.0],
     metalRoughness: 0.28,
   },
   {

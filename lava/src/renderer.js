@@ -343,31 +343,31 @@ vec3 shadeWax(vec3 p, vec3 N, vec3 rd, float temp, float bulbPower) {
   float underside = smoothstep(-0.25, 0.78, ndl);
 
   // Rich chromatic paraffin ramp: deep saturated body on top/thick cores, glowing molten undersides
-  float heatVisual = clamp(temp * 0.55 + (1.0 - p.y) * 0.34 * bulbPower + thinGlow * 0.20, 0.0, 1.0);
-  vec3 bodyColor = mix(uWaxCool, uWaxMid, smoothstep(0.12, 0.72, heatVisual));
-  vec3 hotColor = mix(uWaxMid, uWaxHot, smoothstep(0.35, 1.0, heatVisual * 0.8 + underside * 0.45));
+  float heatVisual = clamp(temp * 0.52 + (1.0 - p.y) * 0.36 * bulbPower + thinGlow * 0.18, 0.0, 1.0);
+  vec3 bodyColor = mix(uWaxCool, uWaxMid, smoothstep(0.16, 0.70, heatVisual));
+  vec3 hotColor = mix(uWaxMid, uWaxHot, smoothstep(0.38, 1.0, heatVisual * 0.78 + underside * 0.48));
 
-  // Deep velvety shadowed crown (gives bold 3D sculptural volume against the glowing liquid!)
-  vec3 ambientWax = uWaxCool * (0.16 + 0.26 * bulbPower) + uLiquidTop * 0.10;
+  // Deep dark velvety shadowed crown (lamp bulb underneath is the true hero light source!)
+  vec3 ambientWax = uWaxCool * (0.07 + 0.14 * bulbPower) + uLiquidTop * 0.05;
 
   // Direct bulb-lit underside
-  vec3 directLit = bodyColor * wrapDiff * bulbAtten * bulbPower * 0.88;
+  vec3 directLit = bodyColor * wrapDiff * bulbAtten * bulbPower * 1.05;
 
   // Subsurface glowing core concentrated on thin necks, undersides, and bottom coil proximity
-  float coilProximity = exp(-p.y * 3.8);
-  float sssFactor = (0.18 + 0.82 * thinGlow) * (0.22 + 0.78 * bulbTrans) * bulbAtten * bulbPower;
-  vec3 sssLit = hotColor * sssFactor * (0.62 + 0.48 * coilProximity);
+  float coilProximity = exp(-p.y * 4.2);
+  float sssFactor = (0.14 + 0.86 * thinGlow) * (0.20 + 0.80 * bulbTrans) * bulbAtten * bulbPower;
+  vec3 sssLit = hotColor * sssFactor * (0.68 + 0.52 * coilProximity);
 
   // Velvety satin paraffin highlight & warm backlit Fresnel rim
   vec3 H = normalize(L - rd);
-  float spec = pow(max(dot(N, H), 0.0), 16.0) * 0.14 * bulbAtten * bulbPower;
-  float fresnel = pow(1.0 - max(dot(N, -rd), 0.0), 3.0);
-  vec3 rimGlow = mix(uWaxMid, uWaxHot, 0.45 + 0.35 * underside) * fresnel * (0.14 + 0.38 * bulbAtten * bulbPower);
+  float spec = pow(max(dot(N, H), 0.0), 18.0) * 0.16 * bulbAtten * bulbPower;
+  float fresnel = pow(1.0 - max(dot(N, -rd), 0.0), 3.2);
+  vec3 rimGlow = mix(uWaxMid, uWaxHot, 0.45 + 0.35 * underside) * fresnel * (0.10 + 0.42 * bulbAtten * bulbPower);
 
-  // Subtle cool top-left room fill so cold/upper wax crowns retain crisp 3D form
+  // Very subtle dark-room top fill so cold wax stays faintly readable without washing out contrast
   vec3 topLightDir = normalize(vec3(-0.45, 0.72, 0.55));
   float topDiff = max(dot(N, topLightDir), 0.0);
-  vec3 coldStudio = mix(uWaxCool, vec3(0.40, 0.36, 0.44), 0.18) * topDiff * 0.14;
+  vec3 coldStudio = mix(uWaxCool, vec3(0.28, 0.26, 0.34), 0.15) * topDiff * 0.05;
 
   return ambientWax + directLit + sssLit + uBulbColor * spec + rimGlow + coldStudio;
 }
@@ -385,50 +385,50 @@ vec3 shadeMetal(vec3 p, vec3 N, vec3 rd, float bulbPower, bool isCap) {
   float ndv = max(dot(Nb, V), 0.0);
   float fresnel = mix(0.16, 0.90, pow(1.0 - ndv, 3.6));
 
-  // Studio environment light (classic cylindrical vertical reflection bands)
+  // Dim dark-room environment reflection (subdued so the lamp itself is the primary light source)
   vec3 R = reflect(rd, Nb);
   float envAz = atan(R.z, R.x); // Front is +1.57, left is ~2.3, right is ~0.8
-  float envStripL = exp(-pow((envAz - 2.25) * 2.6, 2.0));
-  float envStripR = exp(-pow((envAz - 0.82) * 3.0, 2.0)) * 0.62;
+  float envStripL = exp(-pow((envAz - 2.25) * 2.8, 2.0));
+  float envStripR = exp(-pow((envAz - 0.82) * 3.2, 2.0)) * 0.55;
   float envVert = smoothstep(-0.6, 0.75, R.y);
-  vec3 envColor = mix(vec3(0.022, 0.024, 0.032), vec3(0.16, 0.17, 0.21), envVert);
-  envColor += vec3(0.36, 0.38, 0.44) * envStripL + vec3(0.20, 0.22, 0.26) * envStripR;
+  vec3 envColor = mix(vec3(0.008, 0.009, 0.013), vec3(0.075, 0.080, 0.105), envVert);
+  envColor += vec3(0.18, 0.19, 0.23) * envStripL + vec3(0.09, 0.10, 0.13) * envStripR;
 
-  // Soft studio speculars
+  // Subdued dim-room specular glints
   vec3 L1 = normalize(vec3(-0.72, 0.42, 0.65));
   vec3 L2 = normalize(vec3(0.76, 0.25, 0.52));
-  float shininess = mix(46.0, 16.0, uMetalRoughness);
-  float s1 = pow(max(dot(Nb, normalize(L1 + V)), 0.0), shininess) * 0.44;
-  float s2 = pow(max(dot(Nb, normalize(L2 + V)), 0.0), shininess * 0.7) * 0.20;
+  float shininess = mix(50.0, 18.0, uMetalRoughness);
+  float s1 = pow(max(dot(Nb, normalize(L1 + V)), 0.0), shininess) * 0.24;
+  float s2 = pow(max(dot(Nb, normalize(L2 + V)), 0.0), shininess * 0.7) * 0.11;
 
-  // Real-time bounced light from the glowing glass bottle onto the metal hardware!
+  // Real-time bounced light from the glowing glass bottle onto the metal hardware (hero illumination!)
   vec3 bounceGlow = vec3(0.0);
   if (!isCap) {
     // Upper collar cup catches rich warm downward reflection from glass & glowing wax
     float collarZone = smoothstep(-0.24, 0.005, p.y);
     float upFacing = smoothstep(-0.15, 0.75, Nb.y);
-    bounceGlow += mix(uCastColor, uBulbColor, 0.30) * collarZone * (0.22 + 0.85 * upFacing) * bulbPower * 0.82;
+    bounceGlow += mix(uCastColor, uBulbColor, 0.34) * collarZone * (0.24 + 0.95 * upFacing) * bulbPower * 1.05;
     // Lower cone picks up warm bounce light reflected back from the lit tabletop!
     float lowerZone = smoothstep(-0.18, -0.52, p.y);
-    bounceGlow += uCastColor * lowerZone * 0.26 * bulbPower;
+    bounceGlow += uCastColor * lowerZone * 0.32 * bulbPower;
     // Crisp dark crevice ambient occlusion right where base rests on the tabletop
     float tableAO = smoothstep(-0.52, -0.45, p.y);
-    envColor *= (0.35 + 0.65 * tableAO);
+    envColor *= (0.28 + 0.72 * tableAO);
   } else {
     // Cap bottom rim catches soft colored glow from the upper liquid & rising blobs!
     float rimZone = smoothstep(1.13, 0.992, p.y);
     float upperBoost = 0.42 + 0.58 * uLightProbeA.z;
-    bounceGlow += mix(uCastSecondary, uCastColor, 0.52) * rimZone * upperBoost * bulbPower * 0.62;
+    bounceGlow += mix(uCastSecondary, uCastColor, 0.56) * rimZone * upperBoost * bulbPower * 0.75;
     float crownRim = smoothstep(1.21, 1.245, p.y);
-    envColor += vec3(0.06) * crownRim;
+    envColor += vec3(0.025) * crownRim;
   }
 
   // Rim highlight from the backlit wall glow behind the lamp
   float backRim = pow(1.0 - ndv, 3.0) * (0.40 + 0.60 * smoothstep(-0.5, 0.9, p.y));
-  vec3 wallRim = mix(uCastSecondary, uCastColor, 0.55) * backRim * bulbPower * 0.48;
+  vec3 wallRim = mix(uCastSecondary, uCastColor, 0.58) * backRim * bulbPower * 0.52;
 
-  vec3 metalCol = uMetalBase * (envColor * 0.92 + 0.02) + uMetalSpec * (s1 + s2) * fresnel;
-  metalCol += uMetalSpec * bounceGlow * 0.62 + wallRim;
+  vec3 metalCol = uMetalBase * (envColor * 0.90 + 0.006) + uMetalSpec * (s1 + s2) * fresnel;
+  metalCol += uMetalSpec * bounceGlow * 0.68 + wallRim;
   return metalCol;
 }
 
@@ -443,8 +443,8 @@ vec3 renderRoom(vec3 ro, vec3 rd, float bulbPower, out float hitDist) {
   bool hitTable = (tTable > 0.0) && (ro.y > -0.52) && (tTable < tWall || tWall < 0.0);
   hitDist = hitTable ? tTable : max(tWall, 10.0);
 
-  // Cozy dim-room base darkness
-  vec3 roomDark = vec3(0.005, 0.0055, 0.0085);
+  // Truly dark ambient room so the lava lamp is the proper primary light source
+  vec3 roomDark = vec3(0.0012, 0.0014, 0.0022);
 
   if (hitTable) {
     vec3 p = ro + rd * tTable;
@@ -452,7 +452,7 @@ vec3 renderRoom(vec3 ro, vec3 rd, float bulbPower, out float hitDist) {
 
     // Subtle matte dark walnut/slate tabletop grain
     float grain = fbm2(vec2(p.x * 5.0, p.z * 16.0)) * 0.09 + fbm2(p.xz * 24.0) * 0.03;
-    vec3 tableAlbedo = vec3(0.065, 0.060, 0.068) * (0.86 + grain * 2.2);
+    vec3 tableAlbedo = vec3(0.068, 0.062, 0.070) * (0.86 + grain * 2.2);
 
     // Light emitted from the glowing glass body above onto tabletop
     vec3 lightPosLow = vec3(uLightProbeA.x * 0.35, 0.22, 0.0);
@@ -465,31 +465,31 @@ vec3 renderRoom(vec3 ro, vec3 rd, float bulbPower, out float hitDist) {
     // Realistic contact & cast shadow directly beneath the opaque metal hourglass base
     float contactShadow = smoothstep(0.255, 0.325, rBase);
     float baseUmbra = smoothstep(0.27, 0.54, rBase);
-    float shadowMask = contactShadow * (0.24 + 0.76 * baseUmbra);
+    float shadowMask = contactShadow * (0.20 + 0.80 * baseUmbra);
 
-    // Vivid colored radial light pool cast outward across the desk surface!
+    // Vivid colored radial light pool cast outward across the dark desk surface!
     float ndl1 = max(toL1.y / max(d1, 1e-4), 0.0);
     float ndl2 = max(toL2.y / max(d2, 1e-4), 0.0);
-    float pool1 = (ndl1 / (0.18 + d1 * d1 * 1.15)) * shadowMask;
-    float pool2 = (ndl2 / (0.28 + d2 * d2 * 0.95)) * (0.48 + 0.52 * uLightProbeA.z) * contactShadow;
+    float pool1 = (ndl1 / (0.16 + d1 * d1 * 1.25)) * shadowMask;
+    float pool2 = (ndl2 / (0.28 + d2 * d2 * 1.05)) * (0.48 + 0.52 * uLightProbeA.z) * contactShadow;
 
     float pulse = 0.92 + 0.14 * uLightProbeA.z + 0.04 * uLightProbeB.y;
     vec3 diffuseCast =
-      mix(uCastColor, uBulbColor, 0.22) * pool1 * 2.15 * pulse +
+      mix(uCastColor, uBulbColor, 0.24) * pool1 * 2.45 * pulse +
       mix(uCastSecondary, uCastColor, 0.58) * pool2 * 1.15;
 
     // Soft glossy reflection pool on tabletop in front of and around the lamp!
     vec3 N = vec3(0.0, 1.0, 0.0);
     vec3 H1 = normalize(normalize(toL1) - rd);
-    float tableSpec = pow(max(dot(N, H1), 0.0), 14.0) * (1.0 / (0.28 + d1 * d1 * 0.95)) * shadowMask;
-    vec3 specCast = mix(uCastColor, uBulbColor, 0.30) * tableSpec * 0.42;
+    float tableSpec = pow(max(dot(N, H1), 0.0), 15.0) * (1.0 / (0.26 + d1 * d1 * 1.05)) * shadowMask;
+    vec3 specCast = mix(uCastColor, uBulbColor, 0.32) * tableSpec * 0.48;
 
-    float tableFade = exp(-max(0.0, rBase - 0.25) * 0.52);
+    float tableFade = exp(-max(0.0, rBase - 0.22) * 0.72);
     float footAO = smoothstep(0.265, 0.36, rBase);
 
-    vec3 col = roomDark * (0.45 + 0.55 * footAO);
-    col += (tableAlbedo * (0.08 + diffuseCast * 2.6) + specCast * 0.65) * bulbPower * tableFade;
-    col += tableAlbedo * 0.12 * footAO * tableFade;
+    vec3 col = roomDark * (0.35 + 0.65 * footAO);
+    col += (tableAlbedo * (0.02 + diffuseCast * 2.65) + specCast * 0.68) * bulbPower * tableFade;
+    col += tableAlbedo * 0.022 * footAO * tableFade;
     return col;
   }
 
@@ -502,18 +502,18 @@ vec3 renderRoom(vec3 ro, vec3 rd, float bulbPower, out float hitDist) {
 
   // Hourglass light cone cast onto the back wall (metal base & cap gently shadow top/bottom)
   float xAbs = abs(pw.x);
-  float baseBlock = 1.0 - 0.68 * smoothstep(0.16, -0.56, pw.y) * exp(-xAbs * xAbs * 1.25);
-  float capBlock = 1.0 - 0.52 * smoothstep(1.02, 1.72, pw.y) * exp(-xAbs * xAbs * 1.5);
+  float baseBlock = 1.0 - 0.72 * smoothstep(0.16, -0.56, pw.y) * exp(-xAbs * xAbs * 1.25);
+  float capBlock = 1.0 - 0.56 * smoothstep(1.02, 1.72, pw.y) * exp(-xAbs * xAbs * 1.5);
   float silhouetteCone = baseBlock * capBlock;
 
-  // Concentrated, jewel-rich localized light wash radiating outward into the dark room!
+  // Concentrated, dramatic lamp-driven light pool fading rapidly into deep dark-room edges!
   vec2 lampCoreLow = vec2(uLightProbeA.x * 0.35, 0.22);
   vec2 lampCoreHigh = vec2(uLightProbeA.x * 0.60, 0.72);
-  float distLow = length((pw.xy - lampCoreLow) * vec2(0.88, 0.96));
-  float distHigh = length((pw.xy - lampCoreHigh) * vec2(0.92, 0.92));
+  float distLow = length((pw.xy - lampCoreLow) * vec2(0.92, 0.98));
+  float distHigh = length((pw.xy - lampCoreHigh) * vec2(0.96, 0.94));
 
-  float washLow = exp(-distLow * 1.55) * 0.95 + 0.22 / (0.45 + distLow * distLow * 2.2);
-  float washHigh = exp(-distHigh * 1.65) * 0.72;
+  float washLow = exp(-distLow * 2.05) * 1.05 + 0.16 / (0.42 + distLow * distLow * 2.8);
+  float washHigh = exp(-distHigh * 2.15) * 0.72;
 
   // Live dynamic wax-projected caustics & soft drifting shadow/glow bands on the back wall!
   float waxCaustic = 0.0;
@@ -525,21 +525,21 @@ vec3 renderRoom(vec3 ro, vec3 rd, float bulbPower, out float hitDist) {
     vec2 dW = (pw.xy - proj) * vec2(0.88, 0.96);
     float rW = br.w * 4.2 + 0.16;
     float wInfluence = exp(-dot(dW, dW) / (rW * rW));
-    waxCaustic += wInfluence * bm.x * br.w * 2.1;
-    waxShadow += wInfluence * (1.0 - bm.x) * br.w * 1.45;
+    waxCaustic += wInfluence * bm.x * br.w * 2.3;
+    waxShadow += wInfluence * (1.0 - bm.x) * br.w * 1.6;
   }
-  float causticMod = clamp(1.0 + waxCaustic * 0.38 - waxShadow * 0.25, 0.58, 1.52);
+  float causticMod = clamp(1.0 + waxCaustic * 0.42 - waxShadow * 0.28, 0.52, 1.58);
 
-  // Rich saturated color wash fading gracefully into moody room darkness at screen edges
+  // Rich saturated color wash fading cleanly into velvet darkness away from the lamp
   vec3 wallGlow =
-    mix(uCastColor, uBulbColor, 0.14) * washLow * 0.82 +
-    mix(uCastSecondary, uCastColor, 0.42 + 0.34 * uLightProbeA.z) * washHigh * (0.46 + 0.42 * uLightProbeA.z);
+    mix(uCastColor, uBulbColor, 0.14) * washLow * 0.92 +
+    mix(uCastSecondary, uCastColor, 0.44 + 0.34 * uLightProbeA.z) * washHigh * (0.48 + 0.44 * uLightProbeA.z);
 
-  float wideDist = length((pw.xy - vec2(0.0, 0.38)) * vec2(0.62, 0.68));
-  vec3 wideSpill = mix(uCastSecondary, uCastColor, 0.32) * exp(-wideDist * 1.35) * 0.14;
+  float wideDist = length((pw.xy - vec2(0.0, 0.38)) * vec2(0.74, 0.78));
+  vec3 wideSpill = mix(uCastSecondary, uCastColor, 0.34) * exp(-wideDist * 1.85) * 0.09;
 
-  vec3 col = roomDark + wallAlbedo * 0.04;
-  col += (wallGlow * silhouetteCone * causticMod + wideSpill) * wallAlbedo * 3.45 * bulbPower;
+  vec3 col = roomDark + wallAlbedo * 0.008;
+  col += (wallGlow * silhouetteCone * causticMod + wideSpill) * wallAlbedo * 3.25 * bulbPower;
   return col;
 }
 
@@ -638,14 +638,15 @@ bool traceGlassVessel(vec3 ro, vec3 rd, float bulbPower, vec3 bgCol, out vec3 gl
 
     // Air pocket above liquid meniscus (y > 0.955) is much clearer & dimmer
     float inLiquid = smoothstep(0.965, 0.948, p.y);
-    vec3 sampleEmit = (liqTint * (0.20 + 0.68 * bulbField) + uBulbColor * bulbField * 0.14 * exp(-yNorm * 3.5) + uBulbColor * sparkle) * bulbPower * inLiquid;
-    liquidScatter += sampleEmit * stepLen * 1.45;
-    opticalDepth += stepLen * (1.25 + 0.95 * (1.0 - yNorm)) * inLiquid;
+    // Keep water crystal-clear and transparent (very light scattering so wax pops sharply!)
+    vec3 sampleEmit = (liqTint * (0.09 + 0.38 * bulbField) + uBulbColor * bulbField * 0.11 * exp(-yNorm * 4.5) + uBulbColor * sparkle) * bulbPower * inLiquid;
+    liquidScatter += sampleEmit * stepLen * 0.72;
+    opticalDepth += stepLen * (0.58 + 0.42 * (1.0 - yNorm)) * inLiquid;
 
     s += stepLen;
   }
 
-  // 4. Composite interior result: either shaded 3D wax or translucent liquid + background refraction
+  // 4. Composite interior result: either shaded 3D wax or crystal-clear translucent liquid
   vec3 interiorCol = vec3(0.0);
 
   // Subtle incandescent heating coil ring glow at the bottom floor (visible when wax shifts)
@@ -655,59 +656,61 @@ bool traceGlassVessel(vec3 ro, vec3 rd, float bulbPower, vec3 bgCol, out vec3 gl
     if (tCoil > 0.0 && tCoil < tBack) {
       vec3 pc = pFront + rdIn * tCoil;
       float rCoil = abs(length(pc.xz) - 0.135);
-      coilGlow = exp(-rCoil * rCoil * 950.0) * 0.85 * bulbPower;
+      coilGlow = exp(-rCoil * rCoil * 950.0) * 0.95 * bulbPower;
     }
   }
 
   if (hitWax) {
     vec3 N = calcWaxNormal(waxP);
     vec3 shadedWax = shadeWax(waxP, N, rdIn, waxTemp, bulbPower);
-    // Beer-Lambert liquid veiling in front of the wax blob (creates crisp deep 3D depth!)
-    float transmit = exp(-opticalDepth * 1.05);
+    // High-clarity liquid transmission in front of wax (crisp contrast, minimal milky fog!)
+    float transmit = exp(-opticalDepth * 0.52);
     vec3 liqVeil = mix(uLiquidBottom, uLiquidTop, clamp(waxP.y, 0.0, 1.0));
-    interiorCol = shadedWax * transmit + liquidScatter * 0.62 + liqVeil * (1.0 - transmit) * 0.22 * bulbPower;
+    interiorCol = shadedWax * transmit + liquidScatter * 0.24 + liqVeil * (1.0 - transmit) * 0.14 * bulbPower;
   } else {
-    // Ray passed cleanly through liquid -> blend refracted background + rich glowing liquid volume
-    float transmit = exp(-opticalDepth * 1.45);
+    // Ray passed cleanly through clear liquid -> high-transparency refraction of dark room + subtle jewel tint
+    float transmit = exp(-opticalDepth * 0.62);
     vec3 liqGlowBase = mix(uLiquidBottom, uLiquidTop, clamp(0.5 * (pFront.y + pBack.y), 0.0, 1.0));
-    float bottomBeam = exp(-pow(max(0.0, pFront.y) / 0.22, 1.55)) * bulbPower;
+    // Tinted glass absorption of background (real transparent colored water!)
+    vec3 waterFilter = mix(vec3(1.0), normalize(liqGlowBase + vec3(0.18)) * 1.15, (1.0 - transmit) * 0.55);
+    float bottomBeam = exp(-pow(max(0.0, pFront.y) / 0.17, 1.75)) * bulbPower;
     interiorCol =
-      bgCol * transmit * 0.42 +
-      liquidScatter * 0.92 +
-      liqGlowBase * (0.14 + 0.42 * bulbPower) * (1.0 - transmit) +
-      uBulbColor * (bottomBeam * 0.32 + coilGlow);
+      bgCol * waterFilter * transmit * 0.88 +
+      liquidScatter * 0.68 +
+      liqGlowBase * (0.06 + 0.28 * bulbPower) * (1.0 - transmit) +
+      uBulbColor * (bottomBeam * 0.28 + coilGlow);
   }
 
   // 5. Realistic Liquid-Air Meniscus near the top under the cap (y ~ 0.955)
   float meniscusDist = abs(pFront.y - 0.955 + (1.0 - abs(nFront.z)) * 0.008);
   float meniscusLine = exp(-meniscusDist * meniscusDist * 28000.0);
   float airGap = smoothstep(0.953, 0.962, pFront.y);
-  interiorCol = mix(interiorCol, interiorCol * 0.36 + uLiquidTop * 0.10 * bulbPower, airGap * 0.72);
-  interiorCol += mix(uCastColor, uBulbColor, 0.42) * meniscusLine * (0.16 + 0.55 * bulbPower);
+  interiorCol = mix(interiorCol, interiorCol * 0.42 + uLiquidTop * 0.06 * bulbPower, airGap * 0.65);
+  interiorCol += mix(uCastColor, uBulbColor, 0.42) * meniscusLine * (0.14 + 0.52 * bulbPower);
 
   // 6. Borosilicate Glass Vessel Optics: Fresnel, Internal Wall Thickness, Curved Shoulder Speculars
   vec3 V = -rd;
   float ndv = max(dot(nFront, V), 0.0);
-  float fresnel = pow(1.0 - ndv, 3.8);
+  float fresnel = pow(1.0 - ndv, 4.2);
 
   // Internal glass thickness luminous edge rim (curved borosilicate catches internal glow!)
-  float edgeThickness = pow(1.0 - ndv, 2.4) * smoothstep(0.0, 0.06, pFront.y) * smoothstep(1.0, 0.93, pFront.y);
-  vec3 internalRim = mix(uLiquidBottom, uCastColor, exp(-pFront.y * 2.2) * 0.65) * edgeThickness * (0.28 + 0.68 * bulbPower);
+  float edgeThickness = pow(1.0 - ndv, 2.8) * smoothstep(0.0, 0.06, pFront.y) * smoothstep(1.0, 0.93, pFront.y);
+  vec3 internalRim = mix(uLiquidBottom, uCastColor, exp(-pFront.y * 2.4) * 0.68) * edgeThickness * (0.18 + 0.62 * bulbPower);
 
   // Back-wall glass subtle internal reflection
-  float backFresnel = pow(1.0 - max(dot(-nBack, V), 0.0), 3.2) * 0.14;
+  float backFresnel = pow(1.0 - max(dot(-nBack, V), 0.0), 3.4) * 0.12;
 
   // Twin vertical curved studio window specular reflections on OUTER LEFT & RIGHT shoulders!
-  // Note: for front glass, R.z > 0 -> atan(R.z, R.x) is +1.57 at center, ~2.35 on left contour, ~0.78 on right!
+  // Subdued for dark-room realism so the glass looks crisp and transparent, not hazy
   vec3 R = reflect(rd, nFront);
   float az = atan(R.z, R.x);
-  float specLeft = exp(-pow((az - 2.28) * 5.2, 2.0)) * smoothstep(-0.35, 0.55, R.y + 0.25);
-  float specLeftCore = exp(-pow((az - 2.32) * 14.0, 2.0)) * 0.45;
-  float specRight = exp(-pow((az - 0.80) * 6.8, 2.0)) * 0.42;
+  float specLeft = exp(-pow((az - 2.28) * 5.6, 2.0)) * smoothstep(-0.35, 0.55, R.y + 0.25);
+  float specLeftCore = exp(-pow((az - 2.32) * 16.0, 2.0)) * 0.36;
+  float specRight = exp(-pow((az - 0.80) * 7.2, 2.0)) * 0.32;
 
   vec3 glassReflection =
-    vec3(0.86, 0.90, 0.98) * (specLeft * 0.26 + specLeftCore * 0.22 + specRight * 0.16) +
-    vec3(0.45, 0.50, 0.62) * fresnel * 0.20 +
+    vec3(0.84, 0.88, 0.96) * (specLeft * 0.17 + specLeftCore * 0.16 + specRight * 0.11) +
+    vec3(0.38, 0.44, 0.56) * fresnel * 0.14 +
     mix(uCastColor, uBulbColor, 0.30) * backFresnel * bulbPower;
 
   // Subtle dark contact refraction right at the metal collar & cap seams
@@ -777,9 +780,9 @@ vec3 computeAtmosphericHalo(vec3 ro, vec3 rd, float bulbPower) {
   float rApprox = glassRadius(yClamped);
   float dOuter = max(0.0, dSeg - rApprox * 0.82);
 
-  // Tight luminous corona + wide atmospheric mist bloom (subtle optical halation, never milky!)
-  float corona = exp(-dOuter * 6.5) * 0.16;
-  float mist = exp(-dOuter * 1.95) * 0.095;
+  // Tight luminous corona + subtle atmospheric mist bloom (zero milky veil over the clear glass!)
+  float corona = exp(-dOuter * 7.2) * 0.12;
+  float mist = exp(-dOuter * 2.15) * 0.085;
 
   // Vertical tint: warmer incandescent near lower bulb, richer palette cast higher up
   float yFrac = clamp((pClosest.y - 0.05) / 0.85, 0.0, 1.0);
