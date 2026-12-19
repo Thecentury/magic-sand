@@ -37,11 +37,11 @@ export class SandFrameSimulation {
     this.bubbles = new BubbleSolver(this.width, this.height, 210);
     this.sand = new SandSolver(this.width, this.height, this.palette, 12000);
 
-    // Pre-settle silently so the initial frame opens completely calm & poised
-    this.settleQuietly(20);
+    // Pre-settle silently so the initial frame opens completely calm & dead-still
+    this.settleQuietly(28);
   }
 
-  settleQuietly(steps = 20) {
+  settleQuietly(steps = 28) {
     const dt = 1 / 60;
     for (let s = 0; s < steps; s++) {
       this.fluid.clearForces();

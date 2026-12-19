@@ -41,10 +41,10 @@ export class MobileSandSimulation {
     this.bubbles = new BubbleSolver(this.width, this.height, airCount);
     this.sand = new SandSolver(this.width, this.height, this.palette, sandTarget);
 
-    this.settleQuietly(20);
+    this.settleQuietly(28);
   }
 
-  settleQuietly(steps = 20) {
+  settleQuietly(steps = 28) {
     const dt = 1 / 60;
     for (let s = 0; s < steps; s++) {
       this.fluid.clearForces();

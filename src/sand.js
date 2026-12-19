@@ -43,10 +43,19 @@ export class SandSolver {
     this.cellHead = new Int32Array(this.gridW * this.gridH);
     this.next = new Int32Array(cap);
 
+    // Granular static sleep state (anchor-drift hysteresis kills bottom-bed jitter with zero drag on flow)
+    this.stillFrames = new Uint8Array(cap);
+    this.contacts = new Uint8Array(cap);
+    this.anchorX = new Float32Array(cap);
+    this.anchorY = new Float32Array(cap);
+    this._refGx = 0;
+    this._refGy = 76;
+    this._hasRefG = false;
+
     // Physical parameters
-    this.muStatic = 0.72;      // Static friction -> ~33-35 deg natural angle of repose
+    this.muStatic = 0.78;      // Static friction -> ~34-36 deg natural angle of repose
     this.muDynamic = 0.50;     // Dynamic avalanche friction
-    this.wallMuStatic = 0.55;
+    this.wallMuStatic = 0.62;
     this.wallMuDynamic = 0.30;
     this.pbdIters = 2;
     this.stepParity = 0;
@@ -180,6 +189,13 @@ export class SandSolver {
     }
 
     this.count = count;
+    this.stillFrames.fill(0, 0, count);
+    this.contacts.fill(0, 0, count);
+    for (let i = 0; i < count; i++) {
+      this.anchorX[i] = this.x[i];
+      this.anchorY[i] = this.y[i];
+    }
+    this._hasRefG = false;
 
     // Fisher-Yates shuffle to eliminate any spatial row-order correlation
     for (let i = count - 1; i > 0; i--) {
@@ -226,6 +242,10 @@ export class SandSolver {
     }
   }
 
+  wakeAll() {
+    this.stillFrames.fill(0, 0, this.count);
+  }
+
   step(dt, gx, gy, alpha, fluid, bubbles, tapAx = 0, tapAy = 0) {
     const n = this.count;
     const x = this.x;
@@ -238,6 +258,8 @@ export class SandSolver {
     const invMass = this.invMass;
     const density = this.density;
     const drag = this.drag;
+    const stillFrames = this.stillFrames;
+    const contacts = this.contacts;
 
     const W = this.width;
     const H = this.height;
@@ -245,12 +267,66 @@ export class SandSolver {
     const cyFrame = H * 0.5;
     const invDt = 1 / dt;
 
-    // 1. Apply buoyancy-reduced gravity, rotational Euler force, tap, and fluid drag
+    const airField = bubbles.field;
+    const airGradX = bubbles.gradX;
+    const airGradY = bubbles.gradY;
+    const airLoadX = bubbles.sandLoadX;
+    const airLoadY = bubbles.sandLoadY;
+    const fw = bubbles.fieldW;
+    const fh = bubbles.fieldH;
+    const invFdx = 1 / bubbles.fieldDx;
+    const invFdy = 1 / bubbles.fieldDy;
+    const airThresh = bubbles.threshold - 0.03;
+
+    // Wake all sleeping grains immediately on noticeable tilt, shake, spin, or tap
+    // (small hysteresis ~2.8 deg absorbs handheld MEMS tremor so settled sand stays serene)
+    const gMag = Math.hypot(gx, gy);
+    if (!this._hasRefG) {
+      this._refGx = gx;
+      this._refGy = gy;
+      this._hasRefG = true;
+    } else {
+      const dg = Math.hypot(gx - this._refGx, gy - this._refGy);
+      const wakeThresh = Math.max(3.2, gMag * 0.048);
+      if (dg > wakeThresh || Math.hypot(tapAx, tapAy) > 14 || Math.abs(alpha) > 0.65) {
+        stillFrames.fill(0, 0, n);
+        this._refGx = gx;
+        this._refGy = gy;
+      }
+    }
+
+    const SLEEP_FRAMES = 18;
+    const anchorX = this.anchorX;
+    const anchorY = this.anchorY;
+    contacts.fill(0, 0, n);
+
+    // 1. Apply buoyancy-reduced gravity, rotational Euler force, tap, and fluid drag to active grains
     for (let i = 0; i < n; i++) {
       const xi = x[i];
       const yi = y[i];
       px[i] = xi;
       py[i] = yi;
+
+      // Sleeping grain: check local bubble/fluid wake triggers; if calm, stay dead-still!
+      if (stillFrames[i] >= SLEEP_FRAMES) {
+        const fi0 = (xi * invFdx) | 0;
+        const fj0 = (yi * invFdy) | 0;
+        const fIdx = (fj0 < 0 ? 0 : (fj0 >= fh ? fh - 1 : fj0)) * fw
+                   + (fi0 < 0 ? 0 : (fi0 >= fw ? fw - 1 : fi0));
+        if (airField[fIdx] > airThresh - 0.18) {
+          stillFrames[i] = 0;
+        } else {
+          const fu = fluid.sampleU(xi, yi);
+          const fv = fluid.sampleV(xi, yi);
+          if (fu * fu + fv * fv > 22) {
+            stillFrames[i] = 0;
+          } else {
+            vx[i] = 0;
+            vy[i] = 0;
+            continue;
+          }
+        }
+      }
 
       const buoyFactor = 1 - 1 / density[i];
       let ax = gx * buoyFactor;
@@ -288,8 +364,8 @@ export class SandSolver {
       x[i] = nxPos;
       y[i] = nyPos;
 
-      // Two-way momentum transfer back into liquid
-      if (relVx * relVx + relVy * relVy > 0.35) {
+      // Two-way momentum transfer back into liquid (only when moving briskly, avoiding micro-eddy feedback!)
+      if (relVx * relVx + relVy * relVy > 4.5) {
         const fScale = 0.022 * density[i];
         fluid.addForce(xi, yi, relVx * kDrag * fScale, relVy * kDrag * fScale);
       }
@@ -304,17 +380,6 @@ export class SandSolver {
     const muD = this.muDynamic;
     const wallMuS = this.wallMuStatic;
     const wallMuD = this.wallMuDynamic;
-
-    const airField = bubbles.field;
-    const airGradX = bubbles.gradX;
-    const airGradY = bubbles.gradY;
-    const airLoadX = bubbles.sandLoadX;
-    const airLoadY = bubbles.sandLoadY;
-    const fw = bubbles.fieldW;
-    const fh = bubbles.fieldH;
-    const invFdx = 1 / bubbles.fieldDx;
-    const invFdy = 1 / bubbles.fieldDy;
-    const airThresh = bubbles.threshold - 0.03;
 
     const verticalMajor = Math.abs(gy) >= Math.abs(gx);
     const yStart = gy >= 0 ? gh - 1 : 0;
@@ -352,6 +417,12 @@ export class SandSolver {
           const x1 = cx < gw - 1 ? cx + 1 : gw - 1;
 
           while (i !== -1) {
+            // Skip sleeping grains as outer iterator (they still act as solid supports when hit by active grains!)
+            if (stillFrames[i] >= SLEEP_FRAMES) {
+              i = next[i];
+              continue;
+            }
+
             let xi = x[i];
             let yi = y[i];
             const pxi = px[i];
@@ -385,16 +456,27 @@ export class SandSolver {
                       }
 
                       const pen = minD - dist;
-                      const wj = invMass[j];
+                      const jAsleep = stillFrames[j] >= SLEEP_FRAMES;
+                      const wj = jAsleep ? 0 : invMass[j];
                       const invWSum = 1 / (wi + wj);
                       const ci = wi * invWSum;
                       const cj = wj * invWSum;
 
-                      const corrN = pen * 0.96;
+                      const corrN = jAsleep ? pen * 0.55 : pen * 0.90;
                       xi += nxV * corrN * ci;
                       yi += nyV * corrN * ci;
-                      x[j] -= nxV * corrN * cj;
-                      y[j] -= nyV * corrN * cj;
+                      if (!jAsleep) {
+                        const rj = rad[j];
+                        let xj = x[j] - nxV * corrN * cj;
+                        let yj = y[j] - nyV * corrN * cj;
+                        if (xj < rj) xj = rj; else if (xj > W - rj) xj = W - rj;
+                        if (yj < rj) yj = rj; else if (yj > H - rj) yj = H - rj;
+                        x[j] = xj;
+                        y[j] = yj;
+                      }
+
+                      if (contacts[i] < 255) contacts[i]++;
+                      if (contacts[j] < 255) contacts[j]++;
 
                       // Mohr-Coulomb static & dynamic friction
                       const tx = -nyV;
@@ -412,8 +494,15 @@ export class SandSolver {
                         }
                         xi -= tx * fCorr * ci;
                         yi -= ty * fCorr * ci;
-                        x[j] += tx * fCorr * cj;
-                        y[j] += ty * fCorr * cj;
+                        if (!jAsleep) {
+                          const rj = rad[j];
+                          let xj = x[j] + tx * fCorr * cj;
+                          let yj = y[j] + ty * fCorr * cj;
+                          if (xj < rj) xj = rj; else if (xj > W - rj) xj = W - rj;
+                          if (yj < rj) yj = rj; else if (yj > H - rj) yj = H - rj;
+                          x[j] = xj;
+                          y[j] = yj;
+                        }
                       }
                     }
                   }
@@ -446,28 +535,29 @@ export class SandSolver {
               const val = airField[r0] * w00 + airField[r0 + 1] * w10 + airField[r1] * w01 + airField[r1 + 1] * w11;
 
               if (val > airThresh) {
+                stillFrames[i] = 0; // Never sleep while resting on an active air bubble!
                 const gxv = airGradX[r0] * w00 + airGradX[r0 + 1] * w10 + airGradX[r1] * w01 + airGradX[r1 + 1] * w11;
                 const gyv = airGradY[r0] * w00 + airGradY[r0 + 1] * w10 + airGradY[r1] * w01 + airGradY[r1 + 1] * w11;
-                const gMag = Math.hypot(gxv, gyv);
-                if (gMag > 1e-4) {
-                  const onx = -gxv / gMag;
-                  const ony = -gyv / gMag;
-                  let push = (val - airThresh) / (gMag > 0.12 ? gMag : 0.12) + 0.08;
+                const gMagAir = Math.hypot(gxv, gyv);
+                if (gMagAir > 1e-4) {
+                  const onx = -gxv / gMagAir;
+                  const ony = -gyv / gMagAir;
+                  let push = (val - airThresh) / (gMagAir > 0.12 ? gMagAir : 0.12) + 0.08;
                   if (push > 2.4) push = 2.4;
                   xi += onx * push;
                   yi += ony * push;
 
-                  // If grain is pinned against the ceiling wall by a rising bubble, gently
-                  // slide it laterally off the bubble dome so bubbles reach the top glass cleanly
-                  const nearWall = (xi < 3.5 || xi > W - 3.5 || yi < 3.5 || yi > H - 3.5);
+                  // If grain is pinned against a wall/corner by a rising bubble, slide it
+                  // cleanly OUT of the corner toward open water (center of chamber)
+                  const nearWall = (xi < 4.5 || xi > W - 4.5 || yi < 4.5 || yi > H - 4.5);
                   if (nearWall) {
                     const mtx = -ony;
                     const mty = onx;
-                    const side = ((i & 1) ? 0.32 : -0.32) * push;
+                    const toCenterDot = (cxFrame - xi) * mtx + (cyFrame - yi) * mty;
+                    const side = (toCenterDot >= 0 ? 0.45 : -0.45) * push;
                     xi += mtx * side;
                     yi += mty * side;
                   } else {
-                    // Gentle meniscus tangential damping
                     const mtx = -ony;
                     const mty = onx;
                     const mdTan = (xi - pxi) * mtx + (yi - pyi) * mty;
@@ -488,13 +578,14 @@ export class SandSolver {
               }
             }
 
-            // Glass chamber inner walls with wall friction
+            // Glass chamber inner walls with wall friction (counts as solid support contact)
             if (xi < ri) {
               const pen = ri - xi;
               xi = ri;
+              contacts[i] += 2;
               const dyW = yi - pyi;
               const absDy = dyW < 0 ? -dyW : dyW;
-              if (absDy <= wallMuS * pen) yi -= dyW * 0.8;
+              if (absDy <= wallMuS * pen) yi -= dyW * 0.9;
               else {
                 const c = absDy < wallMuD * pen ? absDy : wallMuD * pen;
                 yi -= dyW > 0 ? c : -c;
@@ -502,9 +593,10 @@ export class SandSolver {
             } else if (xi > W - ri) {
               const pen = xi - (W - ri);
               xi = W - ri;
+              contacts[i] += 2;
               const dyW = yi - pyi;
               const absDy = dyW < 0 ? -dyW : dyW;
-              if (absDy <= wallMuS * pen) yi -= dyW * 0.8;
+              if (absDy <= wallMuS * pen) yi -= dyW * 0.9;
               else {
                 const c = absDy < wallMuD * pen ? absDy : wallMuD * pen;
                 yi -= dyW > 0 ? c : -c;
@@ -514,9 +606,10 @@ export class SandSolver {
             if (yi < ri) {
               const pen = ri - yi;
               yi = ri;
+              contacts[i] += 2;
               const dxW = xi - pxi;
               const absDx = dxW < 0 ? -dxW : dxW;
-              if (absDx <= wallMuS * pen) xi -= dxW * 0.8;
+              if (absDx <= wallMuS * pen) xi -= dxW * 0.9;
               else {
                 const c = absDx < wallMuD * pen ? absDx : wallMuD * pen;
                 xi -= dxW > 0 ? c : -c;
@@ -524,9 +617,10 @@ export class SandSolver {
             } else if (yi > H - ri) {
               const pen = yi - (H - ri);
               yi = H - ri;
+              contacts[i] += 2;
               const dxW = xi - pxi;
               const absDx = dxW < 0 ? -dxW : dxW;
-              if (absDx <= wallMuS * pen) xi -= dxW * 0.8;
+              if (absDx <= wallMuS * pen) xi -= dxW * 0.9;
               else {
                 const c = absDx < wallMuD * pen ? absDx : wallMuD * pen;
                 xi -= dxW > 0 ? c : -c;
@@ -541,19 +635,55 @@ export class SandSolver {
       }
     }
 
-    // 3. Derive velocities with calm micro-sleep damping for rock-steady settled layers
+    // 3. Derive velocities & anchor-drift granular sleep lock
+    //    - Moving/falling/avalanching grains drift > 0.24 units from their anchor -> zero brake!
+    //    - Settled bottom-bed grains oscillating within < 0.24 units of their anchor -> damp & lock dead-still!
     for (let i = 0; i < n; i++) {
-      let nvx = (x[i] - px[i]) * invDt;
-      let nvy = (y[i] - py[i]) * invDt;
-      const spd2 = nvx * nvx + nvy * nvy;
-      if (spd2 < 0.36) {
-        nvx *= 0.42;
-        nvy *= 0.42;
-      } else if (spd2 > 2800) {
-        const s = 52.9 / Math.sqrt(spd2);
+      if (stillFrames[i] >= SLEEP_FRAMES) {
+        vx[i] = 0;
+        vy[i] = 0;
+        continue;
+      }
+
+      const xi = x[i];
+      const yi = y[i];
+      let nvx = (xi - px[i]) * invDt;
+      let nvy = (yi - py[i]) * invDt;
+
+      if (contacts[i] >= 1) {
+        const adx = xi - anchorX[i];
+        const ady = yi - anchorY[i];
+        if (adx * adx + ady * ady < 0.12) { // within ~0.35 sim units (< 1 px) of anchor
+          const sf = stillFrames[i] + 1;
+          stillFrames[i] = sf > 255 ? 255 : sf;
+          if (sf >= 4) {
+            // Confirmed non-flowing in-place micro-jitter -> kill residual bounce cleanly
+            nvx *= 0.18;
+            nvy *= 0.18;
+          }
+          if (sf >= SLEEP_FRAMES) {
+            nvx = 0;
+            nvy = 0;
+          }
+        } else {
+          // Real directional flow / avalanche -> reset anchor with zero artificial drag
+          anchorX[i] = xi;
+          anchorY[i] = yi;
+          stillFrames[i] = 0;
+        }
+      } else {
+        anchorX[i] = xi;
+        anchorY[i] = yi;
+        stillFrames[i] = 0;
+      }
+
+      const finalSpd2 = nvx * nvx + nvy * nvy;
+      if (finalSpd2 > 2800) {
+        const s = 52.9 / Math.sqrt(finalSpd2);
         nvx *= s;
         nvy *= s;
       }
+
       vx[i] = nvx;
       vy[i] = nvy;
     }

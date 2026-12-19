@@ -1,7 +1,7 @@
 // Network-first with offline cache fallback Service Worker for Sandscape Mobile SPA.
 // Online: fetches fresh updates immediately and refreshes local cache.
 // Offline: serves full app + shared physics solvers locally from cache.
-const CACHE_NAME = 'sandscape-mobile-v6';
+const CACHE_NAME = 'sandscape-mobile-v7';
 
 const PRECACHE_ASSETS = [
   './mobile/',
