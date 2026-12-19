@@ -28,7 +28,7 @@ jobs:
         run: |
           mkdir -p _site
           cp index.html style.css sw.js .nojekyll _site/
-          cp -r src mobile _site/
+          cp -r src mobile lava _site/
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

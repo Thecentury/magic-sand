@@ -23,9 +23,9 @@ const server = http.createServer(async (req, res) => {
   try {
     const urlPath = (req.url || '/').split('?')[0];
 
-    // Redirect /mobile -> /mobile/ so relative PWA manifest & module paths resolve cleanly
-    if (urlPath === '/mobile') {
-      res.writeHead(301, { Location: '/mobile/' });
+    // Redirect /mobile -> /mobile/ and /lava -> /lava/ so relative PWA manifest & module paths resolve cleanly
+    if (urlPath === '/mobile' || urlPath === '/lava') {
+      res.writeHead(301, { Location: `${urlPath}/` });
       res.end();
       return;
     }
@@ -64,4 +64,5 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, HOST, () => {
   console.log(`Sandscape Desktop: http://${HOST}:${PORT}/`);
   console.log(`Sandscape Mobile:  http://${HOST}:${PORT}/mobile/`);
+  console.log(`Lava Lamp SPA:     http://${HOST}:${PORT}/lava/`);
 });

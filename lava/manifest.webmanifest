@@ -1,0 +1,27 @@
+{
+  "name": "Lava Lamp",
+  "short_name": "Lava Lamp",
+  "description": "Physically simulated 3D lava lamp with realistic warm-up, subsurface glowing wax, and ambient room lighting",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "any",
+  "background_color": "#09080c",
+  "theme_color": "#120810",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
