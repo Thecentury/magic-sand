@@ -1,0 +1,10 @@
+{
+  "name": "colored-sand",
+  "version": "1.0.0",
+  "description": "2D physically simulated moving sand art glass frame",
+  "type": "module",
+  "scripts": {
+    "dev": "node server.mjs",
+    "start": "node server.mjs"
+  }
+}
