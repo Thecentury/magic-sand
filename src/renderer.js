@@ -440,7 +440,7 @@ export class SandFrameRenderer {
             const w11 = tx * ty;
 
             const val = f00 * w00 + f10 * w10 + f01 * w01 + f11 * w11;
-            if (val < thresh - 0.11) continue;
+            if (val < thresh - 0.16) continue;
 
             const gxv = gx00 * w00 + gx10 * w10 + gx01 * w01 + gx11 * w11;
             const gyv = gy00 * w00 + gy10 * w10 + gy01 * w01 + gy11 * w11;
@@ -453,7 +453,7 @@ export class SandFrameRenderer {
 
             // Outer soft refraction shadow just outside meniscus
             if (val < thresh) {
-              const t = (val - (thresh - 0.11)) / 0.11; // 0..1
+              const t = (val - (thresh - 0.16)) / 0.16; // 0..1
               const rimDark = t * t * 0.34;
               bytes[pOff]     = (bgR * (1 - rimDark) + 32 * rimDark) | 0;
               bytes[pOff + 1] = (bgG * (1 - rimDark) + 54 * rimDark) | 0;
@@ -462,15 +462,15 @@ export class SandFrameRenderer {
             }
 
             // Inside air bubble: glossy glass-trapped optical meniscus, translucent body, specular crescent & inner caustic
-            const depth = val - thresh; // 0 at boundary, ~0.8+ deep inside
+            const depth = (val - thresh) * 0.55; // normalized for C2-smoothed field slope
             // Translucent glassy center (slightly brighter & crisper than surrounding liquid)
             const centerBright = Math.min(1, depth * 1.4);
-            const interiorA = 0.38 + centerBright * 0.32;
+            const interiorA = 0.36 + centerBright * 0.34;
 
             // Total-internal-reflection meniscus ring right inside the air-water boundary
-            const rimFactor = Math.exp(-((depth - 0.045) * (depth - 0.045)) / 0.009);
+            const rimFactor = Math.exp(-((depth - 0.05) * (depth - 0.05)) / 0.011);
             // Soft inner depth shading gradient just inside the meniscus
-            const innerShade = Math.exp(-((depth - 0.16) * (depth - 0.16)) / 0.045) * 0.14;
+            const innerShade = Math.exp(-((depth - 0.17) * (depth - 0.17)) / 0.05) * 0.15;
 
             // Outward normal points away from bubble center = (-gxv, -gyv) / gMag
             let spec = 0;
