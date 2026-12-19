@@ -372,21 +372,21 @@ export class LavaSimulation {
         (0.14 + 0.24 * effectiveHeat) *
         (0.25 + 0.75 * thermalDrive);
 
-      // Tightly localized top cooling zone near metal cap (y > 0.68) so rising blobs glide all the way
-      // through the insulated middle, pause near the cap while cooling, then glide cleanly back down!
-      const capCool = Math.pow(Math.max(0, (b.y - 0.66) / 0.30), 1.6) * (0.20 + 0.12 * (0.5 + 0.5 * Math.cos(this.time * 0.17 + b.phase)));
+      // Gentle localized top cooling concentrated near the very top under the cap (y > 0.78)
+      // so rising blobs glide all the way up, linger peacefully at the crown for ~10-18s, then sink!
+      const capCool = Math.pow(Math.max(0, (b.y - 0.78) / 0.22), 1.35) * (0.072 + 0.042 * (0.5 + 0.5 * Math.cos(this.time * 0.14 + b.phase)));
 
-      // Gentle outer glass radiation cooling ONLY in the upper half when near the wall
-      const wallCool = Math.pow(Math.max(0, rNorm - 0.68) / 0.32, 2.0) * 0.032 * Math.max(0, (b.y - 0.52) / 0.48);
+      // Very subtle outer glass radiation cooling near the upper walls
+      const wallCool = Math.pow(Math.max(0, rNorm - 0.72) / 0.28, 2.0) * 0.014 * Math.max(0, (b.y - 0.68) / 0.32);
 
       // Lamp-off / cold-start relaxation (zero during warm operation so NO mid-bottle stall can exist!)
       const offCool = (1.0 - thermalDrive) * 0.14 * (b.temp - 0.05);
 
       // Anti-stall gentle bistable drift: if a non-pool parcel somehow lingers near neutral buoyancy
-      // in the middle of the bottle (0.20 < y < 0.68), nudge its temperature away from neutral
+      // in the middle of the bottle (0.20 < y < 0.74), nudge its temperature away from neutral
       // toward whichever direction it's already leaning so it commits to rising or sinking!
       let midCommit = 0;
-      if (thermalDrive > 0.55 && effectiveHeat > 0.1 && b.role !== 'pool' && b.y > 0.18 && b.y < 0.68) {
+      if (thermalDrive > 0.55 && effectiveHeat > 0.1 && b.role !== 'pool' && b.y > 0.18 && b.y < 0.74) {
         const neutralT = 0.49 + b.buoyBias;
         const deltaN = b.temp - neutralT;
         if (Math.abs(deltaN) < 0.14) {
@@ -395,13 +395,13 @@ export class LavaSimulation {
         }
       }
 
-      // Anti-synchronization thermostat: ensures there are always both rising and sinking blobs
+      // Anti-synchronization thermostat: ensures endless motion while letting blobs linger generously at top
       let thermostat = 0;
       if (thermalDrive > 0.65 && effectiveHeat > 0.12 && b.role !== 'pool') {
         if (lowerRatio > 0.65 && b.y < 0.20 && (i % 3 === Math.floor(this.time * 0.08) % 3)) {
           thermostat += 0.085;
-        } else if (upperRatio > 0.52 && b.y > 0.62 && (i % 3 === Math.floor(this.time * 0.09 + 1) % 3)) {
-          thermostat -= 0.085;
+        } else if (upperRatio > 0.68 && b.y > 0.76 && (i % 4 === Math.floor(this.time * 0.07 + 1) % 4)) {
+          thermostat -= 0.045;
         }
       }
 
@@ -572,9 +572,9 @@ export class LavaSimulation {
       b.y += b.vy * dt;
       b.z += b.vz * dt;
 
-      // Vertical glass boundaries: bottom heating coil & top liquid meniscus
+      // Vertical glass boundaries: bottom heating coil & top underside of metal cap (filled to top!)
       const minY = b.r * 0.56 + 0.008;
-      const maxY = 0.945 - b.r * 0.62;
+      const maxY = 0.992 - b.r * 0.48;
       if (b.y < minY) {
         b.y = minY;
         if (b.vy < 0) b.vy *= -0.12;

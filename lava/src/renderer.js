@@ -264,9 +264,9 @@ vec2 mapWax(vec3 p) {
   // Softly clip wax inside the inner glass surface so it hugs the wall naturally
   float innerWall = length(p.xz) - (glassRadius(p.y) - 0.008);
   d = max(d + ripple, innerWall);
-  // Keep wax below liquid meniscus and above bottle floor
+  // Keep wax inside bottle floor and topped-up ceiling tucked under the metal cap
   d = max(d, 0.006 - p.y);
-  d = max(d, p.y - 0.948);
+  d = max(d, p.y - 0.998);
 
   return vec2(d, clamp(tempAcc, 0.0, 1.0));
 }
@@ -601,9 +601,9 @@ bool traceGlassVessel(vec3 ro, vec3 rd, float bulbPower, vec3 bgCol, out vec3 gl
     if (s >= tBack - 0.004) break;
     vec3 p = pFront + rdIn * s;
 
-    // Only query wax inside liquid height
+    // Query wax across full topped-up glass interior right up under the cap
     float dWax = 0.06;
-    if (p.y > 0.002 && p.y < 0.955) {
+    if (p.y > 0.002 && p.y < 1.002) {
       vec2 w = mapWax(p);
       dWax = w.x;
       if (dWax < 0.0014) {
@@ -625,7 +625,7 @@ bool traceGlassVessel(vec3 ro, vec3 rd, float bulbPower, vec3 bgCol, out vec3 gl
 
     // Tiny subtle convection sparkles suspended inside the illuminated liquid
     float sparkle = 0.0;
-    if (yNorm > 0.05 && yNorm < 0.94) {
+    if (yNorm > 0.05 && yNorm < 0.99) {
       vec3 spGrid = p * 34.0 + vec3(0.0, -uTime * 0.85 * (0.2 + 0.8 * uWarmth), 0.0);
       vec3 spCell = floor(spGrid);
       vec3 spFrac = fract(spGrid) - 0.5;
@@ -636,12 +636,10 @@ bool traceGlassVessel(vec3 ro, vec3 rd, float bulbPower, vec3 bgCol, out vec3 gl
       }
     }
 
-    // Air pocket above liquid meniscus (y > 0.955) is much clearer & dimmer
-    float inLiquid = smoothstep(0.965, 0.948, p.y);
-    // Keep water crystal-clear and transparent (very light scattering so wax pops sharply!)
-    vec3 sampleEmit = (liqTint * (0.09 + 0.38 * bulbField) + uBulbColor * bulbField * 0.11 * exp(-yNorm * 4.5) + uBulbColor * sparkle) * bulbPower * inLiquid;
+    // Water fills the entire bottle cleanly up under the metal cap (no visible waterline/air gap)
+    vec3 sampleEmit = (liqTint * (0.09 + 0.38 * bulbField) + uBulbColor * bulbField * 0.11 * exp(-yNorm * 4.5) + uBulbColor * sparkle) * bulbPower;
     liquidScatter += sampleEmit * stepLen * 0.72;
-    opticalDepth += stepLen * (0.58 + 0.42 * (1.0 - yNorm)) * inLiquid;
+    opticalDepth += stepLen * (0.58 + 0.42 * (1.0 - yNorm));
 
     s += stepLen;
   }
@@ -681,14 +679,7 @@ bool traceGlassVessel(vec3 ro, vec3 rd, float bulbPower, vec3 bgCol, out vec3 gl
       uBulbColor * (bottomBeam * 0.28 + coilGlow);
   }
 
-  // 5. Realistic Liquid-Air Meniscus near the top under the cap (y ~ 0.955)
-  float meniscusDist = abs(pFront.y - 0.955 + (1.0 - abs(nFront.z)) * 0.008);
-  float meniscusLine = exp(-meniscusDist * meniscusDist * 28000.0);
-  float airGap = smoothstep(0.953, 0.962, pFront.y);
-  interiorCol = mix(interiorCol, interiorCol * 0.42 + uLiquidTop * 0.06 * bulbPower, airGap * 0.65);
-  interiorCol += mix(uCastColor, uBulbColor, 0.42) * meniscusLine * (0.14 + 0.52 * bulbPower);
-
-  // 6. Borosilicate Glass Vessel Optics: Fresnel, Internal Wall Thickness, Curved Shoulder Speculars
+  // 5. Borosilicate Glass Vessel Optics: Fresnel, Internal Wall Thickness, Curved Shoulder Speculars
   vec3 V = -rd;
   float ndv = max(dot(nFront, V), 0.0);
   float fresnel = pow(1.0 - ndv, 4.2);
