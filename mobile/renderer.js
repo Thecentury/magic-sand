@@ -1,0 +1,431 @@
+// Edge-to-Edge Full-Screen Mobile Renderer
+// Fills 100% of the phone viewport with a sleek mitered walnut frame bezel,
+// dark silicone seal gasket, high-resolution sand/water/bubble buffer, and
+// tilt-responsive glass specular reflections.
+
+const WALNUT = {
+  base: [96, 67, 48],
+  grain: [64, 42, 29],
+  highlight: [134, 98, 72],
+  bevelDark: [44, 28, 18],
+  bevelLight: [152, 114, 86],
+};
+
+export class MobileSandRenderer {
+  constructor(canvas, sim) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d', { alpha: false });
+    this.sim = sim;
+
+    // Chamber offscreen pixel buffer (exact 3x simulation resolution -> crisp on phone screens)
+    this.scale = 3;
+    this.bufW = sim.width * this.scale;
+    this.bufH = sim.height * this.scale;
+
+    this.chamberCanvas = document.createElement('canvas');
+    this.chamberCanvas.width = this.bufW;
+    this.chamberCanvas.height = this.bufH;
+    this.chamberCtx = this.chamberCanvas.getContext('2d');
+    this.imgData = this.chamberCtx.createImageData(this.bufW, this.bufH);
+    this.pixels = new Uint32Array(this.imgData.data.buffer);
+    this.bytes = this.imgData.data;
+
+    this.waterBgU32 = new Uint32Array(this.bufW * this.bufH);
+    this.frameCanvas = document.createElement('canvas');
+
+    this.viewW = 390;
+    this.viewH = 844;
+    this.dpr = 1;
+    this.borderPx = 12;
+    this.gasketPx = 3;
+
+    this._buildWaterBackground();
+    this.resize();
+  }
+
+  _buildWaterBackground() {
+    const pal = this.sim.palette;
+    const wt = pal.waterTop;
+    const wb = pal.waterBottom;
+    const w = this.bufW;
+    const h = this.bufH;
+    const bg = this.waterBgU32;
+
+    for (let y = 0; y < h; y++) {
+      const ty = y / Math.max(1, h - 1);
+      const dyC = y / h - 0.46;
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        const dxC = x / w - 0.5;
+        const vig = Math.max(0, 1 - (dxC * dxC * 0.55 + dyC * dyC * 0.55));
+        const lift = (vig - 0.5) * 10;
+        const r = Math.max(0, Math.min(255, Math.round(wt[0] * (1 - ty) + wb[0] * ty + lift)));
+        const g = Math.max(0, Math.min(255, Math.round(wt[1] * (1 - ty) + wb[1] * ty + lift)));
+        const b = Math.max(0, Math.min(255, Math.round(wt[2] * (1 - ty) + wb[2] * ty + lift)));
+        bg[row + x] = (255 << 24) | (b << 16) | (g << 8) | r;
+      }
+    }
+  }
+
+  resize() {
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.viewW = Math.max(240, window.innerWidth);
+    this.viewH = Math.max(240, window.innerHeight);
+
+    this.canvas.width = Math.round(this.viewW * this.dpr);
+    this.canvas.height = Math.round(this.viewH * this.dpr);
+
+    // Sleek full-bleed edge frame hugging the phone perimeter
+    const minDim = Math.min(this.viewW, this.viewH);
+    this.borderPx = Math.max(10, Math.min(18, Math.round(minDim * 0.032)));
+    this.gasketPx = Math.max(3, Math.round(minDim * 0.008));
+
+    this._buildEdgeFrameSprite();
+  }
+
+  _buildEdgeFrameSprite() {
+    const dpr = this.dpr;
+    const ow = this.viewW;
+    const oh = this.viewH;
+    const b = this.borderPx;
+    const g = this.gasketPx;
+
+    this.frameCanvas.width = Math.round(ow * dpr);
+    this.frameCanvas.height = Math.round(oh * dpr);
+    const fctx = this.frameCanvas.getContext('2d');
+    fctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    fctx.clearRect(0, 0, ow, oh);
+
+    const rgb = (c, a = 1) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+
+    const drawRail = (clipPts, horizontal) => {
+      fctx.save();
+      fctx.beginPath();
+      fctx.moveTo(clipPts[0][0], clipPts[0][1]);
+      for (let k = 1; k < clipPts.length; k++) fctx.lineTo(clipPts[k][0], clipPts[k][1]);
+      fctx.closePath();
+      fctx.clip();
+
+      const grad = horizontal
+        ? fctx.createLinearGradient(0, 0, 0, oh)
+        : fctx.createLinearGradient(0, 0, ow, 0);
+      grad.addColorStop(0, rgb(WALNUT.highlight));
+      grad.addColorStop(0.5, rgb(WALNUT.base));
+      grad.addColorStop(1, rgb(WALNUT.grain));
+      fctx.fillStyle = grad;
+      fctx.fillRect(0, 0, ow, oh);
+
+      const lines = horizontal ? Math.ceil(oh * 0.5) : Math.ceil(ow * 0.5);
+      for (let i = 0; i < lines; i++) {
+        const seed = Math.sin(i * 12.9898 + (horizontal ? 1.7 : 4.3)) * 43758.5453;
+        const frac = seed - Math.floor(seed);
+        const alpha = 0.06 + frac * 0.13;
+        fctx.strokeStyle = frac > 0.5 ? rgb(WALNUT.grain, alpha) : rgb(WALNUT.highlight, alpha * 0.7);
+        fctx.lineWidth = 0.9 + frac * 1.4;
+        fctx.beginPath();
+        if (horizontal) {
+          const y0 = i * 2.1;
+          fctx.moveTo(0, y0);
+          fctx.lineTo(ow, y0 + Math.sin(i * 0.7) * 1.2);
+        } else {
+          const x0 = i * 2.1;
+          fctx.moveTo(x0, 0);
+          fctx.lineTo(x0 + Math.sin(i * 0.7) * 1.2, oh);
+        }
+        fctx.stroke();
+      }
+      fctx.restore();
+    };
+
+    // 4 mitered walnut edge rails around full screen
+    drawRail([[0, 0], [ow, 0], [ow - b, b], [b, b]], true);
+    drawRail([[b, oh - b], [ow - b, oh - b], [ow, oh], [0, oh]], true);
+    drawRail([[0, 0], [b, b], [b, oh - b], [0, oh]], false);
+    drawRail([[ow - b, b], [ow, 0], [ow, oh], [ow - b, oh - b]], false);
+
+    // Subtle miter seams
+    fctx.strokeStyle = rgb(WALNUT.bevelDark, 0.35);
+    fctx.lineWidth = 1;
+    fctx.beginPath();
+    fctx.moveTo(0, 0); fctx.lineTo(b, b);
+    fctx.moveTo(ow, 0); fctx.lineTo(ow - b, b);
+    fctx.moveTo(0, oh); fctx.lineTo(b, oh - b);
+    fctx.moveTo(ow, oh); fctx.lineTo(ow - b, oh - b);
+    fctx.stroke();
+
+    // Cut out glass opening
+    fctx.save();
+    fctx.globalCompositeOperation = 'destination-out';
+    fctx.fillRect(b, b, ow - b * 2, oh - b * 2);
+    fctx.restore();
+
+    // Recessed inner lip + dark silicone seal gasket
+    fctx.strokeStyle = rgb(WALNUT.bevelDark, 0.65);
+    fctx.lineWidth = 2;
+    fctx.strokeRect(b - 0.5, b - 0.5, ow - b * 2 + 1, oh - b * 2 + 1);
+
+    fctx.strokeStyle = '#24272b';
+    fctx.lineWidth = g;
+    fctx.strokeRect(b + g * 0.5, b + g * 0.5, ow - (b + g * 0.5) * 2, oh - (b + g * 0.5) * 2);
+
+    fctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+    fctx.lineWidth = 1;
+    fctx.strokeRect(b + g + 0.5, b + g + 0.5, ow - (b + g + 0.5) * 2, oh - (b + g + 0.5) * 2);
+  }
+
+  _renderChamberPixels(lightAngle) {
+    const sim = this.sim;
+    const sand = sim.sand;
+    const bubbles = sim.bubbles;
+    const w = this.bufW;
+    const h = this.bufH;
+    const pixels = this.pixels;
+    const bytes = this.bytes;
+
+    // 1. Copy translucent backlit liquid background
+    pixels.set(this.waterBgU32);
+
+    // 2. Render discrete textured mineral sand grains
+    const s = this.scale;
+    const xArr = sand.x;
+    const yArr = sand.y;
+    const colArr = sand.colorU32;
+    const count = sand.count;
+    const wM2 = w - 2;
+    const hM2 = h - 2;
+
+    for (let i = 0; i < count; i++) {
+      const px = (xArr[i] * s + 0.5) | 0;
+      const py = (yArr[i] * s + 0.5) | 0;
+      if (px < 1 || px >= wM2 || py < 1 || py >= hM2) continue;
+
+      const c = colArr[i];
+      const r = c & 255;
+      const g = (c >>> 8) & 255;
+      const b = (c >>> 16) & 255;
+      const cDark = (255 << 24)
+        | ((b > 12 ? b - 12 : 0) << 16)
+        | ((g > 12 ? g - 12 : 0) << 8)
+        | (r > 12 ? r - 12 : 0);
+
+      const idx = py * w + px;
+      pixels[idx - w - 1] = c;
+      pixels[idx - w]     = c;
+      pixels[idx - w + 1] = c;
+      pixels[idx - 1]     = c;
+      pixels[idx]         = c;
+      pixels[idx + 1]     = cDark;
+      pixels[idx + w - 1] = c;
+      pixels[idx + w]     = cDark;
+      pixels[idx + w + 1] = cDark;
+    }
+
+    // 3. Render glossy translucent air bubbles with tilt-tracked studio light
+    const cos = Math.cos(lightAngle);
+    const sin = Math.sin(lightAngle);
+    const lightWorldX = -0.58;
+    const lightWorldY = -0.81;
+    const lightLX = lightWorldX * cos + lightWorldY * sin;
+    const lightLY = -lightWorldX * sin + lightWorldY * cos;
+
+    const fw = bubbles.fieldW;
+    const fh = bubbles.fieldH;
+    const field = bubbles.field;
+    const gradX = bubbles.gradX;
+    const gradY = bubbles.gradY;
+    const thresh = bubbles.threshold;
+    const tint = sim.palette.bubbleTint;
+    const bR = tint[0], bG = tint[1], bB = tint[2];
+
+    const cellPxX = w / fw;
+    const cellPxY = h / fh;
+    const invCellPxX = 1 / cellPxX;
+    const invCellPxY = 1 / cellPxY;
+    const stepX = Math.ceil(cellPxX);
+    const stepY = Math.ceil(cellPxY);
+
+    for (let fj = 0; fj < fh - 1; fj++) {
+      const fRow0 = fj * fw;
+      const fRow1 = fRow0 + fw;
+      const pyStart = Math.floor((fj + 0.5) * cellPxY);
+
+      for (let fi = 0; fi < fw - 1; fi++) {
+        const f00 = field[fRow0 + fi];
+        const f10 = field[fRow0 + fi + 1];
+        const f01 = field[fRow1 + fi];
+        const f11 = field[fRow1 + fi + 1];
+
+        if (f00 < 0.24 && f10 < 0.24 && f01 < 0.24 && f11 < 0.24) continue;
+
+        const gx00 = gradX[fRow0 + fi],     gx10 = gradX[fRow0 + fi + 1];
+        const gx01 = gradX[fRow1 + fi],     gx11 = gradX[fRow1 + fi + 1];
+        const gy00 = gradY[fRow0 + fi],     gy10 = gradY[fRow0 + fi + 1];
+        const gy01 = gradY[fRow1 + fi],     gy11 = gradY[fRow1 + fi + 1];
+
+        const pxStart = Math.floor((fi + 0.5) * cellPxX);
+
+        for (let dy = 0; dy < stepY; dy++) {
+          const py = pyStart + dy;
+          if (py >= h) break;
+          const ty = Math.min(1, dy * invCellPxY);
+          const omtY = 1 - ty;
+          const rowOff = py * w;
+
+          for (let dx = 0; dx < stepX; dx++) {
+            const px = pxStart + dx;
+            if (px >= w) break;
+            const tx = Math.min(1, dx * invCellPxX);
+            const omtX = 1 - tx;
+
+            const w00 = omtX * omtY;
+            const w10 = tx * omtY;
+            const w01 = omtX * ty;
+            const w11 = tx * ty;
+
+            const val = f00 * w00 + f10 * w10 + f01 * w01 + f11 * w11;
+            if (val < thresh - 0.11) continue;
+
+            const gxv = gx00 * w00 + gx10 * w10 + gx01 * w01 + gx11 * w11;
+            const gyv = gy00 * w00 + gy10 * w10 + gy01 * w01 + gy11 * w11;
+            const gMag = Math.hypot(gxv, gyv);
+
+            const pOff = (rowOff + px) * 4;
+            const bgR = bytes[pOff];
+            const bgG = bytes[pOff + 1];
+            const bgB = bytes[pOff + 2];
+
+            if (val < thresh) {
+              const t = (val - (thresh - 0.11)) / 0.11;
+              const rimDark = t * t * 0.34;
+              bytes[pOff]     = (bgR * (1 - rimDark) + 32 * rimDark) | 0;
+              bytes[pOff + 1] = (bgG * (1 - rimDark) + 54 * rimDark) | 0;
+              bytes[pOff + 2] = (bgB * (1 - rimDark) + 66 * rimDark) | 0;
+              continue;
+            }
+
+            const depth = val - thresh;
+            const centerBright = Math.min(1, depth * 1.4);
+            const interiorA = 0.38 + centerBright * 0.32;
+            const rimFactor = Math.exp(-((depth - 0.045) * (depth - 0.045)) / 0.009);
+            const innerShade = Math.exp(-((depth - 0.16) * (depth - 0.16)) / 0.045) * 0.14;
+
+            let spec = 0;
+            let caustic = 0;
+            let directionalRim = 1.0;
+            if (gMag > 0.04) {
+              const invG = 1 / gMag;
+              const onx = -gxv * invG;
+              const ony = -gyv * invG;
+              const ndotl = onx * lightLX + ony * lightLY;
+              directionalRim = 0.82 - ndotl * 0.28;
+              if (ndotl > 0.25) {
+                const sv = (ndotl - 0.25) / 0.75;
+                spec = sv * sv * Math.exp(-((depth - 0.12) * (depth - 0.12)) / 0.018);
+              }
+              if (ndotl < -0.1) {
+                const cv = (-ndotl - 0.1) / 0.9;
+                caustic = cv * cv * Math.exp(-((depth - 0.15) * (depth - 0.15)) / 0.032) * 0.52;
+              }
+            }
+
+            let outR = bgR * (1 - interiorA) + bR * interiorA;
+            let outG = bgG * (1 - interiorA) + bG * interiorA;
+            let outB = bgB * (1 - interiorA) + bB * interiorA;
+
+            const menA = Math.min(0.68, (rimFactor * 0.52 + innerShade) * directionalRim);
+            outR = outR * (1 - menA) + 58 * menA;
+            outG = outG * (1 - menA) + 86 * menA;
+            outB = outB * (1 - menA) + 100 * menA;
+
+            const glow = Math.min(1, spec * 0.95 + caustic);
+            outR = outR + (255 - outR) * glow;
+            outG = outG + (255 - outG) * glow;
+            outB = outB + (255 - outB) * glow;
+
+            bytes[pOff]     = outR | 0;
+            bytes[pOff + 1] = outG | 0;
+            bytes[pOff + 2] = outB | 0;
+          }
+        }
+      }
+    }
+
+    this.chamberCtx.putImageData(this.imgData, 0, 0);
+  }
+
+  render(lightAngle = 0) {
+    this._renderChamberPixels(lightAngle);
+
+    const ctx = this.ctx;
+    const dpr = this.dpr;
+    const ow = this.viewW;
+    const oh = this.viewH;
+    const pad = this.borderPx + this.gasketPx;
+    const cw = ow - pad * 2;
+    const ch = oh - pad * 2;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    // 1. Draw chamber pixels edge-to-edge inside gasket
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(this.chamberCanvas, pad, pad, cw, ch);
+
+    // 2. Tilt-responsive front glass sheen & ambient room skylight
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(pad, pad, cw, ch);
+    ctx.clip();
+
+    ctx.translate(ow * 0.5, oh * 0.5);
+    ctx.rotate(-lightAngle);
+    const diag = Math.hypot(cw, ch) * 0.58;
+
+    const skyGrad = ctx.createLinearGradient(-diag * 0.35, -diag, diag * 0.35, diag);
+    skyGrad.addColorStop(0, 'rgba(255, 255, 255, 0.11)');
+    skyGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.0)');
+    skyGrad.addColorStop(1, 'rgba(34, 48, 58, 0.07)');
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(-diag, -diag, diag * 2, diag * 2);
+
+    const sheenGrad = ctx.createLinearGradient(-diag, -diag * 0.65, diag * 0.75, diag * 0.85);
+    sheenGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.0)');
+    sheenGrad.addColorStop(0.32, 'rgba(255, 255, 255, 0.0)');
+    sheenGrad.addColorStop(0.42, 'rgba(255, 255, 255, 0.13)');
+    sheenGrad.addColorStop(0.50, 'rgba(255, 255, 255, 0.03)');
+    sheenGrad.addColorStop(0.64, 'rgba(255, 255, 255, 0.0)');
+    sheenGrad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+    ctx.fillStyle = sheenGrad;
+    ctx.fillRect(-diag, -diag, diag * 2, diag * 2);
+    ctx.restore();
+
+    // 3. Recessed inner glass gasket depth shadows along all 4 sides
+    const inset = 12;
+    const topSh = ctx.createLinearGradient(0, pad, 0, pad + inset);
+    topSh.addColorStop(0, 'rgba(20, 26, 32, 0.24)');
+    topSh.addColorStop(1, 'rgba(20, 26, 32, 0)');
+    ctx.fillStyle = topSh;
+    ctx.fillRect(pad, pad, cw, inset);
+
+    const botSh = ctx.createLinearGradient(0, pad + ch, 0, pad + ch - inset);
+    botSh.addColorStop(0, 'rgba(20, 26, 32, 0.18)');
+    botSh.addColorStop(1, 'rgba(20, 26, 32, 0)');
+    ctx.fillStyle = botSh;
+    ctx.fillRect(pad, pad + ch - inset, cw, inset);
+
+    const leftSh = ctx.createLinearGradient(pad, 0, pad + inset, 0);
+    leftSh.addColorStop(0, 'rgba(20, 26, 32, 0.20)');
+    leftSh.addColorStop(1, 'rgba(20, 26, 32, 0)');
+    ctx.fillStyle = leftSh;
+    ctx.fillRect(pad, pad, inset, ch);
+
+    const rightSh = ctx.createLinearGradient(pad + cw, 0, pad + cw - inset, 0);
+    rightSh.addColorStop(0, 'rgba(20, 26, 32, 0.16)');
+    rightSh.addColorStop(1, 'rgba(20, 26, 32, 0)');
+    ctx.fillStyle = rightSh;
+    ctx.fillRect(pad + cw - inset, pad, inset, ch);
+
+    // 4. Full-bleed mitered wooden edge frame & silicone gasket
+    ctx.drawImage(this.frameCanvas, 0, 0, ow, oh);
+  }
+}

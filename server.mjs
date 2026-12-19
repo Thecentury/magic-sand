@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const HOST = process.env.HOST || '127.0.0.1';
 const PORT = Number(process.env.PORT || 4178);
 
 const MIME_TYPES = {
@@ -12,6 +13,7 @@ const MIME_TYPES = {
   '.js': 'text/javascript; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.ico': 'image/x-icon',
@@ -20,7 +22,19 @@ const MIME_TYPES = {
 const server = http.createServer(async (req, res) => {
   try {
     const urlPath = (req.url || '/').split('?')[0];
-    const safeRel = path.normalize(urlPath === '/' ? '/index.html' : urlPath).replace(/^(\.\.(\/|\\|$))+/, '');
+
+    // Redirect /mobile -> /mobile/ so relative PWA manifest & module paths resolve cleanly
+    if (urlPath === '/mobile') {
+      res.writeHead(301, { Location: '/mobile/' });
+      res.end();
+      return;
+    }
+
+    let relPath = urlPath;
+    if (relPath === '/') relPath = '/index.html';
+    else if (relPath.endsWith('/')) relPath += 'index.html';
+
+    const safeRel = path.normalize(relPath).replace(/^(\.\.(\/|\\|$))+/, '');
     const filePath = path.join(__dirname, safeRel);
 
     if (!filePath.startsWith(__dirname)) {
@@ -47,6 +61,7 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, '127.0.0.1', () => {
-  console.log(`Moving Sand Frame running at http://127.0.0.1:${PORT}`);
+server.listen(PORT, HOST, () => {
+  console.log(`Sandscape Desktop: http://${HOST}:${PORT}/`);
+  console.log(`Sandscape Mobile:  http://${HOST}:${PORT}/mobile/`);
 });

@@ -1,0 +1,27 @@
+{
+  "name": "Sandscape",
+  "short_name": "Sandscape",
+  "description": "Full-screen physically simulated moving sand glass frame for phones",
+  "id": "/mobile/",
+  "start_url": "./",
+  "scope": "/",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "portrait-primary",
+  "background_color": "#4a3425",
+  "theme_color": "#4a3425",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

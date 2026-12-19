@@ -34,8 +34,9 @@ export class BubbleSolver {
     this.next = new Int32Array(count);
 
     // Smooth scalar field for sub-pixel sand-bubble collision AND optical meniscus rendering
-    this.fieldW = 120;
-    this.fieldH = 80;
+    // Always square ~2.0 sim-unit cells so both landscape and portrait chambers stay isotropic
+    this.fieldW = Math.max(32, Math.round(width / 2));
+    this.fieldH = Math.max(32, Math.round(height / 2));
     this.fieldDx = width / this.fieldW;
     this.fieldDy = height / this.fieldH;
     this.field = new Float32Array(this.fieldW * this.fieldH);
@@ -67,10 +68,11 @@ export class BubbleSolver {
     ];
 
     let idx = 0;
+    const baseRows = Math.max(3, Math.round(n / Math.max(24, (this.width - 16) / 3.25)));
     for (let p = 0; p < pockets.length; p++) {
       const pk = pockets[p];
-      const rows = 3;
-      const cols = Math.ceil(pk.count / rows);
+      const rows = baseRows;
+      const cols = Math.max(2, Math.ceil(pk.count / rows));
       const stepX = pk.span / Math.max(1, cols - 1);
       const stepY = 2.85;
       const xStart = pk.cx - pk.span * 0.5;
