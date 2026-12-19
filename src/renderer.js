@@ -36,9 +36,10 @@ export class SandFrameRenderer {
     this.ctx = canvas.getContext('2d', { alpha: true });
     this.sim = sim;
 
-    // Chamber offscreen pixel buffer (3x simulation resolution -> 720 x 480)
-    this.bufW = 720;
-    this.bufH = 480;
+    // Chamber offscreen pixel buffer (2.5x simulation resolution -> 600 x 400)
+    // Exact 5x5 pixels per air-field cell and ideal footprint for C1 sub-pixel sand splatting
+    this.bufW = 600;
+    this.bufH = 400;
     this.scaleX = this.bufW / sim.width;
     this.scaleY = this.bufH / sim.height;
 
@@ -50,8 +51,15 @@ export class SandFrameRenderer {
     this.pixels = new Uint32Array(this.imgData.data.buffer);
     this.bytes = this.imgData.data;
 
+    // Sub-pixel sand accumulation buffers (order-independent, moire-free anti-aliased rendering)
+    const pixCount = this.bufW * this.bufH;
+    this.accR = new Float32Array(pixCount);
+    this.accG = new Float32Array(pixCount);
+    this.accB = new Float32Array(pixCount);
+    this.accW = new Float32Array(pixCount);
+
     // Precomputed calm water gradient background (rebuilt when palette changes)
-    this.waterBgU32 = new Uint32Array(this.bufW * this.bufH);
+    this.waterBgU32 = new Uint32Array(pixCount);
 
     // Precomputed wooden frame sprite (rebuilt on resize or palette change)
     this.frameCanvas = document.createElement('canvas');
@@ -286,44 +294,88 @@ export class SandFrameRenderer {
     // 1. Copy precomputed translucent backlit water background (fast memcpy)
     pixels.set(this.waterBgU32);
 
-    // 2. Render discrete mineral sand grains (each grain ~3.4px textured rounded mineral disk)
+    // 2. Sub-pixel C1-continuous anti-aliased mineral sand splatting
+    // Eliminates integer-grid snapping, inter-grain pinhole grids, and moire fringes during motion!
     const sx = this.scaleX;
     const sy = this.scaleY;
     const xArr = sand.x;
     const yArr = sand.y;
-    const colArr = sand.colorU32;
+    const rArr = sand.radius;
+    const colR = sand.colR;
+    const colG = sand.colG;
+    const colB = sand.colB;
     const count = sand.count;
 
-    // Draw grains as crisp 3x3 / 4x4 rounded mineral disks (cross-plus-core)
-    // This fills packed sedimentary layers solidly with tactile grain texture!
-    const wM2 = w - 2;
-    const hM2 = h - 2;
+    const accR = this.accR;
+    const accG = this.accG;
+    const accB = this.accB;
+    const accW = this.accW;
+    accR.fill(0);
+    accG.fill(0);
+    accB.fill(0);
+    accW.fill(0);
+
     for (let i = 0; i < count; i++) {
-      const px = (xArr[i] * sx + 0.5) | 0;
-      const py = (yArr[i] * sy + 0.5) | 0;
-      if (px < 1 || px >= wM2 || py < 1 || py >= hM2) continue;
+      const fx = xArr[i] * sx;
+      const fy = yArr[i] * sy;
+      const ix0 = Math.floor(fx - 1.5);
+      const iy0 = Math.floor(fy - 1.5);
 
-      const c = colArr[i];
-      // Subtle lower-right shaded pixel for organic micro-depth
-      const r = c & 255;
-      const g = (c >>> 8) & 255;
-      const b = (c >>> 16) & 255;
-      const cDark = (255 << 24)
-        | ((b > 12 ? b - 12 : 0) << 16)
-        | ((g > 12 ? g - 12 : 0) << 8)
-        | (r > 12 ? r - 12 : 0);
+      // Smooth per-grain radial kernel strictly supported inside the 4x4 sub-pixel footprint (R <= 2.0)
+      let R = rArr[i] * sx * 1.46;
+      if (R > 2.0) R = 2.0;
+      else if (R < 1.55) R = 1.55;
+      const invR2 = 1 / (R * R);
 
-      const idx = py * w + px;
-      // Rounded 3x3 mineral grain (plus corners for dense coverage)
-      pixels[idx - w - 1] = c;
-      pixels[idx - w]     = c;
-      pixels[idx - w + 1] = c;
-      pixels[idx - 1]     = c;
-      pixels[idx]         = c;
-      pixels[idx + 1]     = cDark;
-      pixels[idx + w - 1] = c;
-      pixels[idx + w]     = cDark;
-      pixels[idx + w + 1] = cDark;
+      const cr = colR[i];
+      const cg = colG[i];
+      const cb = colB[i];
+
+      for (let ky = 0; ky < 4; ky++) {
+        const py = iy0 + ky;
+        if (py < 0 || py >= h) continue;
+        const dy = (py + 0.5) - fy;
+        const dy2 = dy * dy;
+        if (dy2 >= R * R) continue;
+        const row = py * w;
+
+        for (let kx = 0; kx < 4; kx++) {
+          const px = ix0 + kx;
+          if (px < 0 || px >= w) continue;
+          const dx = (px + 0.5) - fx;
+          const d2 = dx * dx + dy2;
+          const q = 1 - d2 * invR2;
+          if (q > 0) {
+            const wt = q * q;
+            const idx = row + px;
+            accR[idx] += cr * wt;
+            accG[idx] += cg * wt;
+            accB[idx] += cb * wt;
+            accW[idx] += wt;
+          }
+        }
+      }
+    }
+
+    // Composite smoothly over backlit water (only touches pixels with sand coverage)
+    const pixCount = w * h;
+    for (let idx = 0; idx < pixCount; idx++) {
+      const wt = accW[idx];
+      if (wt <= 0.001) continue;
+      const invW = 1 / wt;
+      const sr = accR[idx] * invW;
+      const sg = accG[idx] * invW;
+      const sb = accB[idx] * invW;
+      const cov = wt * 1.38;
+      if (cov >= 1.0) {
+        pixels[idx] = (255 << 24) | ((sb | 0) << 16) | ((sg | 0) << 8) | (sr | 0);
+      } else {
+        const pOff = idx << 2;
+        const oma = 1 - cov;
+        bytes[pOff]     = (bytes[pOff]     * oma + sr * cov) | 0;
+        bytes[pOff + 1] = (bytes[pOff + 1] * oma + sg * cov) | 0;
+        bytes[pOff + 2] = (bytes[pOff + 2] * oma + sb * cov) | 0;
+      }
     }
 
     // 3. Render smooth optically-refracting air bubbles using the exact physics scalar field!
@@ -344,14 +396,14 @@ export class SandFrameRenderer {
     const tint = sim.palette.bubbleTint;
     const bR = tint[0], bG = tint[1], bB = tint[2];
 
-    // Each field cell maps to 6x6 pixels (720/120 = 6, 480/80 = 6)
-    const cellPx = 6;
+    // Each field cell maps to 5x5 pixels (600/120 = 5, 400/80 = 5)
+    const cellPx = 5;
     const invCellPx = 1 / cellPx;
 
     for (let fj = 0; fj < fh - 1; fj++) {
       const fRow0 = fj * fw;
       const fRow1 = fRow0 + fw;
-      const pyStart = fj * cellPx + 3; // field samples sit at cell centers (fj + 0.5)
+      const pyStart = fj * cellPx + 2; // field samples sit at cell centers (fj + 0.5)
 
       for (let fi = 0; fi < fw - 1; fi++) {
         const f00 = field[fRow0 + fi];
@@ -367,7 +419,7 @@ export class SandFrameRenderer {
         const gy00 = gradY[fRow0 + fi],     gy10 = gradY[fRow0 + fi + 1];
         const gy01 = gradY[fRow1 + fi],     gy11 = gradY[fRow1 + fi + 1];
 
-        const pxStart = fi * cellPx + 3;
+        const pxStart = fi * cellPx + 2;
 
         for (let dy = 0; dy < cellPx; dy++) {
           const py = pyStart + dy;

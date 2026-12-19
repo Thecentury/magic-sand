@@ -27,8 +27,11 @@ export class SandSolver {
     this.drag = new Float32Array(cap);
     this.species = new Uint8Array(cap);
 
-    // Per-grain packed ABGR mineral color + natural shade/sparkle metadata
+    // Per-grain packed ABGR + RGB channel mineral color + natural shade/sparkle metadata
     this.colorU32 = new Uint32Array(cap);
+    this.colR = new Uint8Array(cap);
+    this.colG = new Uint8Array(cap);
+    this.colB = new Uint8Array(cap);
     this.shadeJitter = new Float32Array(cap);
     this.sparkle = new Uint8Array(cap);
 
@@ -61,12 +64,15 @@ export class SandSolver {
     };
   }
 
-  _packGrainColor(rgb, jitter, isSparkle) {
-    const delta = Math.round(jitter * 11) + (isSparkle ? 18 : 0);
+  _setGrainColor(idx, rgb, jitter, isSparkle) {
+    const delta = Math.round(jitter * 11) + (isSparkle ? 16 : 0);
     const r = Math.max(0, Math.min(255, rgb[0] + delta));
     const g = Math.max(0, Math.min(255, rgb[1] + delta));
     const b = Math.max(0, Math.min(255, rgb[2] + delta));
-    return (255 << 24) | (b << 16) | (g << 8) | r;
+    this.colR[idx] = r;
+    this.colG[idx] = g;
+    this.colB[idx] = b;
+    this.colorU32[idx] = (255 << 24) | (b << 16) | (g << 8) | r;
   }
 
   setPalette(palette) {
@@ -78,7 +84,7 @@ export class SandSolver {
       this.drag[i] = sp.drag;
       const r = this.radius[i];
       this.invMass[i] = 1 / (sp.density * Math.PI * r * r);
-      this.colorU32[i] = this._packGrainColor(sp.rgb, this.shadeJitter[i], this.sparkle[i]);
+      this._setGrainColor(i, sp.rgb, this.shadeJitter[i], this.sparkle[i]);
     }
   }
 
@@ -125,9 +131,10 @@ export class SandSolver {
       return 0;                // Deep Basalt base
     };
 
-    // Pack grains cleanly on a jittered hexagonal lattice
-    const stepX = 1.13;
-    const stepY = 0.99;
+    // Pack grains on an amorphous jittered lattice with natural polydispersity (~30% size spread)
+    // Polydispersity prevents 2D hexagonal Bragg crystallization and eliminates lattice moire!
+    const stepX = 1.09;
+    const stepY = 0.96;
     let count = 0;
     const maxCap = this.x.length;
 
@@ -139,8 +146,8 @@ export class SandSolver {
         const sy = surfaceY(x);
         if (y < sy) continue;
 
-        const jx = (rand() - 0.5) * 0.16;
-        const jy = (rand() - 0.5) * 0.16;
+        const jx = (rand() - 0.5) * 0.34;
+        const jy = (rand() - 0.5) * 0.30;
         const gx = Math.max(0.62, Math.min(W - 0.62, x + jx));
         const gy = Math.max(0.62, Math.min(H - 0.62, y + jy));
 
@@ -148,10 +155,11 @@ export class SandSolver {
         const spIdx = Math.min(numSp - 1, pickSpecies(depth, rand()));
         const sp = spList[spIdx];
 
-        const rad = sp.radius * (0.96 + rand() * 0.08);
+        // Natural mineral grain-size polydispersity (0.85x..1.14x, strictly <= 0.62 so diameter <= cellSize 1.25)
+        const rad = Math.min(0.62, sp.radius * (0.85 + rand() * 0.29));
         const area = Math.PI * rad * rad;
         const shade = (rand() - 0.5) * 2;
-        const spk = rand() < 0.035 ? 1 : 0;
+        const spk = rand() < 0.03 ? 1 : 0;
 
         this.x[count] = gx;
         this.y[count] = gy;
@@ -166,12 +174,34 @@ export class SandSolver {
         this.species[count] = spIdx;
         this.shadeJitter[count] = shade;
         this.sparkle[count] = spk;
-        this.colorU32[count] = this._packGrainColor(sp.rgb, shade, spk);
+        this._setGrainColor(count, sp.rgb, shade, spk);
         count++;
       }
     }
 
     this.count = count;
+
+    // Fisher-Yates shuffle to eliminate any spatial row-order correlation
+    for (let i = count - 1; i > 0; i--) {
+      const j = (rand() * (i + 1)) | 0;
+      if (i === j) continue;
+      let t;
+      t = this.x[i]; this.x[i] = this.x[j]; this.x[j] = t;
+      t = this.y[i]; this.y[i] = this.y[j]; this.y[j] = t;
+      t = this.px[i]; this.px[i] = this.px[j]; this.px[j] = t;
+      t = this.py[i]; this.py[i] = this.py[j]; this.py[j] = t;
+      t = this.radius[i]; this.radius[i] = this.radius[j]; this.radius[j] = t;
+      t = this.density[i]; this.density[i] = this.density[j]; this.density[j] = t;
+      t = this.drag[i]; this.drag[i] = this.drag[j]; this.drag[j] = t;
+      t = this.invMass[i]; this.invMass[i] = this.invMass[j]; this.invMass[j] = t;
+      t = this.species[i]; this.species[i] = this.species[j]; this.species[j] = t;
+      t = this.shadeJitter[i]; this.shadeJitter[i] = this.shadeJitter[j]; this.shadeJitter[j] = t;
+      t = this.sparkle[i]; this.sparkle[i] = this.sparkle[j]; this.sparkle[j] = t;
+      t = this.colorU32[i]; this.colorU32[i] = this.colorU32[j]; this.colorU32[j] = t;
+      t = this.colR[i]; this.colR[i] = this.colR[j]; this.colR[j] = t;
+      t = this.colG[i]; this.colG[i] = this.colG[j]; this.colG[j] = t;
+      t = this.colB[i]; this.colB[i] = this.colB[j]; this.colB[j] = t;
+    }
   }
 
   buildSpatialHash() {

@@ -17,10 +17,12 @@ export class MobileSandRenderer {
     this.ctx = canvas.getContext('2d', { alpha: false });
     this.sim = sim;
 
-    // Chamber offscreen pixel buffer (exact 3x simulation resolution -> crisp on phone screens)
-    this.scale = 3;
-    this.bufW = sim.width * this.scale;
-    this.bufH = sim.height * this.scale;
+    // Chamber offscreen pixel buffer (2.5x simulation resolution -> crisp C1 sub-pixel splatting)
+    this.scale = 2.5;
+    this.bufW = Math.round(sim.width * this.scale);
+    this.bufH = Math.round(sim.height * this.scale);
+    this.scaleX = this.bufW / sim.width;
+    this.scaleY = this.bufH / sim.height;
 
     this.chamberCanvas = document.createElement('canvas');
     this.chamberCanvas.width = this.bufW;
@@ -30,7 +32,14 @@ export class MobileSandRenderer {
     this.pixels = new Uint32Array(this.imgData.data.buffer);
     this.bytes = this.imgData.data;
 
-    this.waterBgU32 = new Uint32Array(this.bufW * this.bufH);
+    // Sub-pixel accumulation buffers (order-independent, moire-free anti-aliased sand)
+    const pixCount = this.bufW * this.bufH;
+    this.accR = new Float32Array(pixCount);
+    this.accG = new Float32Array(pixCount);
+    this.accB = new Float32Array(pixCount);
+    this.accW = new Float32Array(pixCount);
+
+    this.waterBgU32 = new Uint32Array(pixCount);
     this.frameCanvas = document.createElement('canvas');
 
     this.viewW = 390;
@@ -185,39 +194,85 @@ export class MobileSandRenderer {
     // 1. Copy translucent backlit liquid background
     pixels.set(this.waterBgU32);
 
-    // 2. Render discrete textured mineral sand grains
-    const s = this.scale;
+    // 2. Sub-pixel C1-continuous anti-aliased mineral sand splatting (eliminates moire & pixel snapping)
+    const sx = this.scaleX;
+    const sy = this.scaleY;
     const xArr = sand.x;
     const yArr = sand.y;
-    const colArr = sand.colorU32;
+    const rArr = sand.radius;
+    const colR = sand.colR;
+    const colG = sand.colG;
+    const colB = sand.colB;
     const count = sand.count;
-    const wM2 = w - 2;
-    const hM2 = h - 2;
+
+    const accR = this.accR;
+    const accG = this.accG;
+    const accB = this.accB;
+    const accW = this.accW;
+    accR.fill(0);
+    accG.fill(0);
+    accB.fill(0);
+    accW.fill(0);
 
     for (let i = 0; i < count; i++) {
-      const px = (xArr[i] * s + 0.5) | 0;
-      const py = (yArr[i] * s + 0.5) | 0;
-      if (px < 1 || px >= wM2 || py < 1 || py >= hM2) continue;
+      const fx = xArr[i] * sx;
+      const fy = yArr[i] * sy;
+      const ix0 = Math.floor(fx - 1.5);
+      const iy0 = Math.floor(fy - 1.5);
 
-      const c = colArr[i];
-      const r = c & 255;
-      const g = (c >>> 8) & 255;
-      const b = (c >>> 16) & 255;
-      const cDark = (255 << 24)
-        | ((b > 12 ? b - 12 : 0) << 16)
-        | ((g > 12 ? g - 12 : 0) << 8)
-        | (r > 12 ? r - 12 : 0);
+      let R = rArr[i] * sx * 1.46;
+      if (R > 2.0) R = 2.0;
+      else if (R < 1.55) R = 1.55;
+      const invR2 = 1 / (R * R);
 
-      const idx = py * w + px;
-      pixels[idx - w - 1] = c;
-      pixels[idx - w]     = c;
-      pixels[idx - w + 1] = c;
-      pixels[idx - 1]     = c;
-      pixels[idx]         = c;
-      pixels[idx + 1]     = cDark;
-      pixels[idx + w - 1] = c;
-      pixels[idx + w]     = cDark;
-      pixels[idx + w + 1] = cDark;
+      const cr = colR[i];
+      const cg = colG[i];
+      const cb = colB[i];
+
+      for (let ky = 0; ky < 4; ky++) {
+        const py = iy0 + ky;
+        if (py < 0 || py >= h) continue;
+        const dy = (py + 0.5) - fy;
+        const dy2 = dy * dy;
+        if (dy2 >= R * R) continue;
+        const row = py * w;
+
+        for (let kx = 0; kx < 4; kx++) {
+          const px = ix0 + kx;
+          if (px < 0 || px >= w) continue;
+          const dx = (px + 0.5) - fx;
+          const d2 = dx * dx + dy2;
+          const q = 1 - d2 * invR2;
+          if (q > 0) {
+            const wt = q * q;
+            const idx = row + px;
+            accR[idx] += cr * wt;
+            accG[idx] += cg * wt;
+            accB[idx] += cb * wt;
+            accW[idx] += wt;
+          }
+        }
+      }
+    }
+
+    const pixCount = w * h;
+    for (let idx = 0; idx < pixCount; idx++) {
+      const wt = accW[idx];
+      if (wt <= 0.001) continue;
+      const invW = 1 / wt;
+      const sr = accR[idx] * invW;
+      const sg = accG[idx] * invW;
+      const sb = accB[idx] * invW;
+      const cov = wt * 1.38;
+      if (cov >= 1.0) {
+        pixels[idx] = (255 << 24) | ((sb | 0) << 16) | ((sg | 0) << 8) | (sr | 0);
+      } else {
+        const pOff = idx << 2;
+        const oma = 1 - cov;
+        bytes[pOff]     = (bytes[pOff]     * oma + sr * cov) | 0;
+        bytes[pOff + 1] = (bytes[pOff + 1] * oma + sg * cov) | 0;
+        bytes[pOff + 2] = (bytes[pOff + 2] * oma + sb * cov) | 0;
+      }
     }
 
     // 3. Render glossy translucent air bubbles with tilt-tracked studio light
